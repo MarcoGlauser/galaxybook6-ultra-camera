@@ -84,6 +84,7 @@ sudo -u "$builder" env VARIANT=system "$HERE/ipu7-hal/build.sh"
 rm -rf /opt/ipu7-camera
 cp -a "$HERE/ipu7-hal/work/stage/opt/ipu7-camera" /opt/ipu7-camera
 chown -R root:root /opt/ipu7-camera
+install -Dm 755 "$HERE/relayd/ipu7-mains-hz" /opt/ipu7-camera/bin/ipu7-mains-hz
 install -Dm 644 "$HERE/ipu7-hal/70-ipu7-psys.rules" /etc/udev/rules.d/70-ipu7-psys.rules
 udevadm control --reload
 udevadm trigger --subsystem-match=intel-ipu7-psys

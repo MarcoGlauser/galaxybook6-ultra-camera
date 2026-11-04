@@ -164,6 +164,13 @@ SC200PC ─CSI─▶ IPU7 ISYS ─▶ Intel camera HAL (PSYS, 3A) ─▶ icamera
   the colour noise. The AE exposure plan is stretched so AE uses the whole
   frame before raising gain. `icamerasrc` gets an `fps-range` property so AE
   may stretch the frame down to 24 fps; analogue gain is capped at 11x.
+- **Anti-banding.** The HAL's automatic flicker detection does not lock
+  under 60 Hz light (at 30 fps the bands stand still between frames), and
+  while it searches the picture pumps and shows stripes. The relay instead
+  sets `antibanding-mode` from the time zone's country (`relayd/ipu7-mains-hz`:
+  60 Hz for the Americas, Korea, Taiwan, the Philippines and Saudi Arabia,
+  50 Hz elsewhere); set `IPU7_MAINS_HZ` in `relayd/sc200pc.conf` to override,
+  e.g. in western Japan.
 
 `ipu7-hal/` holds these tools and patches, plus the test scripts used to
 develop them (`run.sh`, `control-test.sh`, `noise-measure.py` and others).
@@ -187,9 +194,24 @@ v71.26100.0.11:
 **Link frequency: 195 MHz → 416 MHz.** IPU7 ISYS programs its D-PHY timing
 from `V4L2_CID_LINK_FREQ`. At the wrong rate the sensor probes, streaming
 starts, and no frame ever arrives, with nothing logged. 832 Mbps/lane appears
-as a single hardcoded constant in the Windows driver, and it is the only value
-consistent with the timing: a 1928 px line at 10 bpp over 2 lanes inside the
-init table's 14.75 µs line time needs at least 654 Mbps/lane.
+as a single hardcoded constant in the Windows driver.
+
+**Readout timing and exposure units.** HTS and VTS count half readout rows,
+and the exposure register counts quarter rows: a frame at the init table's
+VTS of 2260 is 1130 rows of 29.5 µs. The driver reports real rows to V4L2
+(line length 4600 at the same pixel rate) and converts when it writes the
+registers. With half-row lines the exposure the HAL asked for was twice what
+the sensor did, so AE ran on twice the gain it needed and anti-banding put
+exposures on the wrong grid: under LED or fluorescent light the picture
+showed stripes. Measured under 120 Hz room light: flicker bands repeat every
+282 rows, and only exposures of whole 8.33 ms periods cancel them.
+
+**Frame length outside the group hold.** The sensor drops VTS writes made
+while a group hold (`0x3812`) is open. The driver used to lengthen the frame
+inside the hold, so when AE wanted more than one 30 fps frame of exposure the
+frame stayed 33.3 ms (VTS read back unchanged) and the exposure overran it.
+VTS now goes out on its own, before the hold when the frame grows and after
+it when it shrinks; frames then stretch to 41.6 ms (24 fps) as intended.
 
 **Analogue gain encoding.** The register pair is a 16-bit composite, not a
 linear code: `0x3e08` is a thermometer-coded octave (`0x00/0x01/0x03/0x07` =

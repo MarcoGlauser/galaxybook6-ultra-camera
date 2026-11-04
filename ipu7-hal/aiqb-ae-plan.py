@@ -13,6 +13,10 @@ the plan interpolates exposure and gain together and the AE rounds to the
 flicker grid, so it is not a plain "exposure first, then gain" table. Gains
 are left alone.
 
+(The millisecond figures measured above are what the HAL reported. Until the
+sensor driver reported its line time correctly the sensor exposed for half
+of that; with the fix the plan's breakpoints are real exposure times.)
+
 The plan is stored several times (16.16 fixed-point and float gain
 variants); every copy starts with the same exposure-time row and all are
 patched together. The
