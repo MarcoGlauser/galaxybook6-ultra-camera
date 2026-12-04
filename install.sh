@@ -88,6 +88,14 @@ install -Dm 644 "$HERE/ipu7-hal/70-ipu7-psys.rules" /etc/udev/rules.d/70-ipu7-ps
 udevadm control --reload
 udevadm trigger --subsystem-match=intel-ipu7-psys
 
+# dracut (Ubuntu 26.04, Fedora) would otherwise put these modules in the
+# initramfs of every kernel installed from now on, where the IPU firmware is
+# missing; see dracut/galaxybook6-camera.conf.
+if [[ -d /etc/dracut.conf.d ]] || command -v dracut >/dev/null; then
+    install -Dm 644 "$HERE/dracut/galaxybook6-camera.conf" \
+        /etc/dracut.conf.d/galaxybook6-camera.conf
+fi
+
 # --- WirePlumber and the relay ------------------------------------------------------
 
 WP=/etc/wireplumber/wireplumber.conf.d
