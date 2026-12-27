@@ -1,3 +1,25 @@
+diff --git a/src/core/CameraDevice.cpp b/src/core/CameraDevice.cpp
+index 0c97709..e7bad91 100644
+--- a/src/core/CameraDevice.cpp
++++ b/src/core/CameraDevice.cpp
+@@ -822,10 +822,16 @@ int CameraDevice::dqbuf(int streamId, camera_buffer_t** ubuffer) {
+     PERF_CAMERA_ATRACE();
+     LOG2("<id%d>@%s, stream id:%d", mCameraId, __func__, streamId);
+ 
++    // Each timeout is 5s. Report a stalled stream to the user, who can restart it,
++    // instead of waiting forever.
++    const int kMaxFrameTimeouts = 2;
++    int timeouts = 0;
+     int ret;
+     do {
+         ret = mRequestThread->waitFrame(streamId, ubuffer);
+-    } while (ret == TIMED_OUT);
++    } while ((ret == TIMED_OUT) && (++timeouts < kMaxFrameTimeouts));
++    CheckAndLogError(ret == TIMED_OUT, ret, "<id%d>@%s, stream %d stalled, giving up", mCameraId,
++                     __func__, streamId);
+ 
+     if (ret == NO_INIT) {
+         return ret;
 diff --git a/src/core/IpuPacAdaptor.cpp b/src/core/IpuPacAdaptor.cpp
 index a8aad3f..be252e8 100644
 --- a/src/core/IpuPacAdaptor.cpp
