@@ -127,19 +127,23 @@
 #define SC200PC_PIXEL_RATE_DEFAULT	((u64)SC200PC_LLP * SC200PC_VTS_DEF * SC200PC_FPS)
 
 /*
- * Automatic frame extension. The exposure control advertises up to a 24 fps
- * frame, and the driver lengthens VTS whenever a request no longer fits, so
- * AE can trade frame rate for light without driving VBLANK itself. With AE
- * raising exposure before gain, dim scenes drop towards 24 fps with 25% more
- * light per frame, and bright scenes stay at 30 fps.
+ * The exposure control is in lines, the registers count half lines. Beyond
+ * about VTS - 141 lines the sensor stretches the frame by itself.
  */
-#define SC200PC_FPS_MIN			24
-#define SC200PC_VTS_AUTO_MAX		(SC200PC_VTS_DEF * SC200PC_FPS / SC200PC_FPS_MIN)
-
 #define SC200PC_EXPOSURE_MIN		1
-#define SC200PC_EXPOSURE_MAX_MARGIN	8
-#define SC200PC_EXPOSURE_MAX		(SC200PC_VTS_AUTO_MAX - SC200PC_EXPOSURE_MAX_MARGIN)
-#define SC200PC_EXPOSURE_DEFAULT	0x08b0
+#define SC200PC_EXPOSURE_MAX_MARGIN	144
+
+/*
+ * Automatic frame extension. The exposure control advertises up to 40 ms, a
+ * whole number of 100 Hz mains flicker periods, and the driver lengthens VTS
+ * whenever a request no longer fits, so AE can trade frame rate for light
+ * without driving VBLANK itself. With AE raising exposure before gain, dim
+ * scenes drop to 23.7 fps with 28% more light per frame, and bright scenes
+ * stay at 30 fps, which has room for 31.2 ms.
+ */
+#define SC200PC_EXPOSURE_MAX		(SC200PC_VTS_DEF * SC200PC_FPS / 25)
+#define SC200PC_VTS_AUTO_MAX		(SC200PC_EXPOSURE_MAX + SC200PC_EXPOSURE_MAX_MARGIN)
+#define SC200PC_EXPOSURE_DEFAULT	(SC200PC_VTS_DEF - SC200PC_EXPOSURE_MAX_MARGIN)
 #define SC200PC_ANALOGUE_GAIN_MIN	0x10
 #define SC200PC_ANALOGUE_GAIN_MAX	0xf8	/* 15.5x = octave 8.0x x fine 1.94x */
 /*
@@ -198,7 +202,7 @@ struct sc200pc_reg {
  *   HTS = 0x047e = 1150
  *   VTS = 0x08d4 = 2260
  *   lane count via 0x330e:   upper nibble 2 = 2 lanes
- *   exposure (0x3e00-0x3e02): 0x0008b0 = 2224 lines
+ *   exposure (0x3e00-0x3e02): 0x0008b0 = 0x8b = 139 half lines
  */
 static const struct sc200pc_reg sc200pc_1928x1088_raw10_30fps[] = {
 	{ 0x0103, 0x01 },		/* software reset */
@@ -315,7 +319,7 @@ static const struct sc200pc_reg sc200pc_1928x1088_raw10_30fps[] = {
 	{ 0x3c0f, 0x02 },
 	{ 0x3e00, 0x00 },		/* exposure high                 */
 	{ 0x3e01, 0x08 },		/* exposure mid                  */
-	{ 0x3e02, 0xb0 },		/* exposure low = 0x0008b0       */
+	{ 0x3e02, 0xb0 },		/* exposure low = 139 half lines */
 	{ 0x3e03, 0x0b },
 	{ 0x3e04, 0x10 },
 	{ 0x3e05, 0x70 },
@@ -508,24 +512,25 @@ static int sc200pc_set_vts(struct sc200pc *sensor, u16 vts)
 
 static int sc200pc_write_exposure(struct sc200pc *sensor, u32 exposure)
 {
+	u32 half_lines = exposure << 1;
 	int ret;
 
 	/*
-	 * SmartSens SC20x-family sensors encode coarse integration time as a
-	 * 12.4 fixed-point value across 0x3e00..0x3e02.
+	 * A 16-bit count of half lines, left-aligned by one nibble across
+	 * 0x3e00..0x3e02.
 	 */
 	ret = sc200pc_write_reg(sensor, SC200PC_REG_EXPOSURE_H,
-			       (exposure >> 12) & 0x0f);
+			       (half_lines >> 12) & 0x0f);
 	if (ret)
 		return ret;
 
 	ret = sc200pc_write_reg(sensor, SC200PC_REG_EXPOSURE_M,
-			       (exposure >> 4) & 0xff);
+			       (half_lines >> 4) & 0xff);
 	if (ret)
 		return ret;
 
 	return sc200pc_write_reg(sensor, SC200PC_REG_EXPOSURE_L,
-				 (exposure & 0x0f) << 4);
+				 (half_lines & 0x0f) << 4);
 }
 
 /*
@@ -893,7 +898,7 @@ static int sc200pc_start_streaming(struct sc200pc *sensor)
 
 	/*
 	 * Program exposure and gain while still in sleep. The init table carries
-	 * its own exposure (139 lines) and 1x gain; applying the cached controls
+	 * its own exposure (139 half lines) and 1x gain; applying the cached controls
 	 * only after stream-on let the first frames go out at those values while
 	 * AE believed its own were in effect.
 	 */
