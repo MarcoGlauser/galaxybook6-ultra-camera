@@ -10,6 +10,7 @@
 > - support for any kernel with the staging IPU7 driver (XanMod, newer
 >   Ubuntu), not only Ubuntu's 7.0
 > - 1920×1080 NV12 output instead of 1280×720 YUY2
+> - a relay that restarts the camera by itself after a failure
 > - a fix for the camera dying after a kernel update on dracut systems
 >   (Ubuntu 26.04, Fedora)
 >
@@ -98,9 +99,9 @@ sudo reboot
 ```
 
 The installer adds the packages it needs, builds the sensor driver and the
-`ipu_bridge` override through DKMS, builds Intel's camera HAL and
-`icamerasrc` (as your user, under `ipu7-hal/work/`, a few minutes; it
-downloads Intel's sources from GitHub), installs the result to
+`ipu_bridge` override through DKMS, builds Intel's camera HAL, `icamerasrc`
+and a patched `v4l2-relayd` (as your user, under `ipu7-hal/work/`, a few
+minutes; it downloads the sources from GitHub and GitLab), installs the result to
 `/opt/ipu7-camera`, and sets up the relay. After the reboot, pick
 **Virtual Camera** in the app.
 
@@ -165,10 +166,17 @@ If the camera is missing, check the service that feeds it:
 systemctl status v4l2-relayd@sc200pc
 ```
 
-If its log repeats `VIDIOC_REQBUFS error: Device or resource busy`, another
-app holds a raw IPU7 node (`sudo fuser -v /dev/video*` names it). Installs
-from before 2026-12-07 let browsers list those nodes as "ipu7" cameras.
-Close that app, then restart the service.
+The full log is in `journalctl -b -u v4l2-relayd@sc200pc`. Messages to look for:
+
+- `Input failed: ... Retrying in N s.`: the camera could not start, or
+  delivered no frames for 10 seconds. The relay tries again by itself for as
+  long as an app is using the camera, waiting 1 to 30 seconds in between.
+- `VIDIOC_REQBUFS error: Device or resource busy`: another app holds a raw
+  IPU7 node (`sudo fuser -v /dev/video*` names it). Close that app; the next
+  retry then succeeds. Installs from before 2026-12-07 let browsers list those
+  nodes as "ipu7" cameras.
+- `Failed to update tuning 4`: appears on every start, also when the camera
+  works. Its cause is not known yet.
 
 The camera stops when the laptop goes to sleep, because the IPU7 driver refuses
 to suspend while it is streaming. After waking up, an app that was using the
@@ -225,7 +233,10 @@ SC200PC ─CSI─▶ IPU7 ISYS ─▶ Intel camera HAL (PSYS, 3A) ─▶ icamera
   built by `ipu7-hal/build.sh`. Their versions are pinned: the converted
   graph settings depend on that release's data layout.
 - **v4l2-relayd** runs the HAL only while an application is streaming from
-  the loopback device, and closes the camera when the last one stops. The
+  the loopback device, and closes the camera when the last one stops.
+  `ipu7-hal/build.sh` builds it from the version Ubuntu packages, with a patch
+  that retries a failed camera. The service runs that copy in place of
+  `/usr/bin/v4l2-relayd`, which itself stays unchanged. The
   WirePlumber rule `51-ipu7-isp.conf` keeps browsers from also seeing the
   raw sensor as a second camera.
 - **Raw capture nodes.** The IPU7 adds about 32 raw `/dev/video*` nodes,
@@ -250,6 +261,8 @@ SC200PC ─CSI─▶ IPU7 ISYS ─▶ Intel camera HAL (PSYS, 3A) ─▶ icamera
 `ipu7-hal/` holds these tools and patches, plus the test scripts used to
 develop them (`run.sh`, `control-test.sh`, `noise-measure.py` and others);
 run those as root or as a member of the `video` group.
+`tools/relay-memory-test.sh` opens and closes the camera repeatedly and shows
+whether the relay's memory keeps growing.
 `get-windows-files.sh` fetches and checks the Windows files, and
 `packages.txt` lists the Ubuntu packages the installer adds.
 
