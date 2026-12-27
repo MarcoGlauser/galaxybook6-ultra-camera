@@ -67,11 +67,17 @@
 #define SC200PC_REG_BLACK_LEVEL		0x3901
 /*
  * Group hold, as the OEM Windows driver uses it: 0x00 opens the group, 0x30
- * launches the buffered writes together on the next frame.
+ * launches the buffered writes together.
+ *
+ * The init table leaves the launch mode at 0x01, which applies the group at
+ * once, in the middle of the frame being read out. 0x03 defers it to the frame
+ * boundary.
  */
 #define SC200PC_REG_GROUP_HOLD		0x3812
 #define SC200PC_GROUP_HOLD_START	0x00
 #define SC200PC_GROUP_HOLD_LAUNCH	0x30
+#define SC200PC_REG_GROUP_HOLD_MODE	0x3802
+#define SC200PC_GROUP_HOLD_MODE_SYNC	0x03
 
 /*
  * Sensor returns (0x0b << 8) | 0x71 on reg reads of 0x3107/0x3108.
@@ -370,15 +376,14 @@ struct sc200pc {
 	struct v4l2_ctrl_handler ctrls;
 	struct v4l2_ctrl *link_freq;
 	struct v4l2_ctrl *pixel_rate;
-	struct v4l2_ctrl *vblank;
 	struct v4l2_ctrl *hblank;
+	/* Cluster: written together in one group hold, keep in this order. */
 	struct v4l2_ctrl *exposure;
 	struct v4l2_ctrl *analogue_gain;
+	struct v4l2_ctrl *vblank;
 	struct v4l2_ctrl *digital_gain;
 	struct v4l2_ctrl *test_pattern;
 
-	u16  cur_vts;	/* frame length requested through VBLANK */
-	u16  hw_vts;	/* frame length programmed, possibly auto-extended */
 	bool streaming;
 	u32 xclk_freq;
 	u32 mipi_lanes;
@@ -478,22 +483,6 @@ static int sc200pc_write_array(struct sc200pc *sensor,
 	return 0;
 }
 
-static u32 sc200pc_exposure_max(const struct sc200pc *sensor)
-{
-	u32 vts = max_t(u32, sensor->cur_vts, SC200PC_VTS_AUTO_MAX);
-
-	return vts - SC200PC_EXPOSURE_MAX_MARGIN;
-}
-
-static void sc200pc_update_exposure_range(struct sc200pc *sensor)
-{
-	u32 max_exp = sc200pc_exposure_max(sensor);
-	u32 def_exp = min_t(u32, SC200PC_EXPOSURE_DEFAULT, max_exp);
-
-	__v4l2_ctrl_modify_range(sensor->exposure,
-				 SC200PC_EXPOSURE_MIN, max_exp, 1, def_exp);
-}
-
 static int sc200pc_set_vts(struct sc200pc *sensor, u16 vts)
 {
 	int ret;
@@ -502,12 +491,7 @@ static int sc200pc_set_vts(struct sc200pc *sensor, u16 vts)
 	if (ret)
 		return ret;
 
-	ret = sc200pc_write_reg(sensor, SC200PC_REG_VTS_L, vts & 0xff);
-	if (ret)
-		return ret;
-
-	sensor->hw_vts = vts;
-	return 0;
+	return sc200pc_write_reg(sensor, SC200PC_REG_VTS_L, vts & 0xff);
 }
 
 static int sc200pc_write_exposure(struct sc200pc *sensor, u32 exposure)
@@ -535,36 +519,22 @@ static int sc200pc_write_exposure(struct sc200pc *sensor, u32 exposure)
 
 /*
  * Program exposure together with the frame length it needs: the VBLANK
- * request, stretched as far as the exposure requires. The frame is lengthened
- * before a longer exposure lands and shortened after a shorter one, so no
- * frame ever carries an exposure longer than itself.
+ * request, stretched as far as the exposure requires. VTS is written even when
+ * it is unchanged, see sc200pc_s_ctrl().
  */
-static int sc200pc_set_exposure(struct sc200pc *sensor, u32 exposure)
+static int sc200pc_set_exposure(struct sc200pc *sensor, u32 exposure, u32 vblank)
 {
 	u32 vts;
 	int ret;
 
-	exposure = clamp_t(u32, exposure,
-			   SC200PC_EXPOSURE_MIN, sc200pc_exposure_max(sensor));
-
-	vts = max_t(u32, sensor->cur_vts,
+	vts = max_t(u32, vblank + SC200PC_HEIGHT,
 		    exposure + SC200PC_EXPOSURE_MAX_MARGIN);
-	vts = min_t(u32, vts, SC200PC_VTS_MAX);
 
-	if (vts > sensor->hw_vts) {
-		ret = sc200pc_set_vts(sensor, vts);
-		if (ret)
-			return ret;
-	}
-
-	ret = sc200pc_write_exposure(sensor, exposure);
+	ret = sc200pc_set_vts(sensor, vts);
 	if (ret)
 		return ret;
 
-	if (vts < sensor->hw_vts)
-		return sc200pc_set_vts(sensor, vts);
-
-	return 0;
+	return sc200pc_write_exposure(sensor, exposure);
 }
 
 /*
@@ -680,90 +650,63 @@ static int sc200pc_apply_controls(struct sc200pc *sensor)
 {
 	int ret;
 
-	ret = sc200pc_set_exposure(sensor, sensor->exposure->val);
+	ret = sc200pc_set_exposure(sensor, sensor->exposure->val,
+				   sensor->vblank->val);
 	if (ret)
 		return ret;
 
 	return sc200pc_set_total_gain(sensor, sensor->analogue_gain->val);
 }
 
+/*
+ * Exposure, analogue gain and VBLANK form one cluster, so a change to any of
+ * them arrives here as V4L2_CID_EXPOSURE. The HAL still sends them as separate
+ * ioctls, each launching its own group, usually within one frame. Every group
+ * therefore carries the full set: if a later group replaces one that is still
+ * waiting for the frame boundary, nothing is lost. The diagnostic digital gain
+ * control stays outside; the HAL leaves it at 1x.
+ */
 static int sc200pc_s_ctrl(struct v4l2_ctrl *ctrl)
 {
 	struct sc200pc *sensor = ctrl_to_sc200pc(ctrl);
-	int ret = 0;
+	int ret, end;
 
 	/* Called with sensor->lock held: it is also the control handler lock. */
 	lockdep_assert_held(&sensor->lock);
 
-	/*
-	 * While streaming, hold the register group so a multi-register update
-	 * (frame length with exposure, analogue with digital gain) lands on a
-	 * single frame, as the OEM Windows driver does around every exposure
-	 * update.
-	 */
-	if (sensor->streaming) {
-		ret = sc200pc_write_reg(sensor, SC200PC_REG_GROUP_HOLD,
-					SC200PC_GROUP_HOLD_START);
-		if (ret)
-			goto out_unlock;
-	}
-
-	/*
-	 * VBLANK / HBLANK are cached even while not streaming so that
-	 * the HAL can read back the value it wrote before stream-on.
-	 */
-	switch (ctrl->id) {
-	case V4L2_CID_VBLANK:
-		sensor->cur_vts = ctrl->val + SC200PC_HEIGHT;
-		sc200pc_update_exposure_range(sensor);
-		if (sensor->streaming)
-			ret = sc200pc_set_exposure(sensor,
-						   sensor->exposure->val);
-		break;
-	case V4L2_CID_HBLANK:
-		/* Accept the write; HTS is fixed by the init table. */
-		ret = 0;
-		break;
-	default:
-		break;
-	}
-
+	/* sc200pc_start_streaming() programs the cached values. */
 	if (!sensor->streaming)
-		goto out_unlock;
+		return 0;
 
-	switch (ret ? 0 : ctrl->id) {
+	switch (ctrl->id) {
 	case V4L2_CID_EXPOSURE:
-		ret = sc200pc_set_exposure(sensor, ctrl->val);
-		break;
-	case V4L2_CID_ANALOGUE_GAIN:
-		ret = sc200pc_set_total_gain(sensor, ctrl->val);
-		break;
 	case V4L2_CID_DIGITAL_GAIN:
-		ret = sc200pc_set_digital_gain(sensor, ctrl->val);
-		break;
-	case V4L2_CID_TEST_PATTERN:
-		/*
-		 * The HAL always sends TEST_PATTERN=Off during startup.
-		 * Accept that request even though test-pattern programming
-		 * is not wired yet, so the sensor can be configured.
-		 */
-		ret = 0;
 		break;
 	default:
-		break;
+		/*
+		 * Nothing to program, so do not launch an empty group. HTS is
+		 * fixed by the init table; the HAL writes HBLANK all the same,
+		 * and always sends TEST_PATTERN=Off during startup, although
+		 * test patterns are not wired yet.
+		 */
+		return 0;
 	}
+
+	ret = sc200pc_write_reg(sensor, SC200PC_REG_GROUP_HOLD,
+				SC200PC_GROUP_HOLD_START);
+	if (ret)
+		return ret;
+
+	if (ctrl->id == V4L2_CID_EXPOSURE)
+		ret = sc200pc_apply_controls(sensor);
+	else
+		ret = sc200pc_set_digital_gain(sensor, ctrl->val);
 
 	/* Release the group even after an error so later updates still apply. */
-	{
-		int end = sc200pc_write_reg(sensor, SC200PC_REG_GROUP_HOLD,
-					    SC200PC_GROUP_HOLD_LAUNCH);
+	end = sc200pc_write_reg(sensor, SC200PC_REG_GROUP_HOLD,
+				SC200PC_GROUP_HOLD_LAUNCH);
 
-		if (!ret)
-			ret = end;
-	}
-
-out_unlock:
-	return ret;
+	return ret ? ret : end;
 }
 
 static const struct v4l2_ctrl_ops sc200pc_ctrl_ops = {
@@ -890,11 +833,10 @@ static int sc200pc_start_streaming(struct sc200pc *sensor)
 	if (ret)
 		return ret;
 
-	/*
-	 * The init table programs SC200PC_VTS_DEF. Exposure programming below
-	 * rewrites VTS if VBLANK or the exposure calls for another length.
-	 */
-	sensor->hw_vts = SC200PC_VTS_DEF;
+	ret = sc200pc_write_reg(sensor, SC200PC_REG_GROUP_HOLD_MODE,
+				SC200PC_GROUP_HOLD_MODE_SYNC);
+	if (ret)
+		return ret;
 
 	/*
 	 * Program exposure and gain while still in sleep. The init table carries
@@ -1190,17 +1132,12 @@ static int sc200pc_probe(struct i2c_client *client)
 	sensor->fmt.field = V4L2_FIELD_NONE;
 	sensor->fmt.colorspace = V4L2_COLORSPACE_RAW;
 
-	sensor->cur_vts = SC200PC_VTS_DEF;
-	sensor->hw_vts = SC200PC_VTS_DEF;
-
 	ret = v4l2_ctrl_handler_init(&sensor->ctrls, 11);
 	if (ret)
 		goto err_entity_cleanup;
 	/*
-	 * Share one lock between the control handler and the driver: s_ctrl
-	 * runs under it, and __v4l2_ctrl_modify_range() from inside s_ctrl
-	 * may call s_ctrl again for the clamped exposure, which deadlocked
-	 * when s_ctrl took a separate driver mutex.
+	 * Share one lock between the control handler and the driver, so s_ctrl
+	 * runs under it and cannot race with stream start and stop.
 	 */
 	sensor->ctrls.lock = &sensor->lock;
 
@@ -1266,8 +1203,6 @@ static int sc200pc_probe(struct i2c_client *client)
 						 SC200PC_DIGITAL_GAIN_MAX,
 						 1, SC200PC_DIGITAL_GAIN_DEFAULT);
 
-	sc200pc_update_exposure_range(sensor);
-
 	sensor->test_pattern =
 		v4l2_ctrl_new_std_menu_items(&sensor->ctrls, &sc200pc_ctrl_ops,
 					     V4L2_CID_TEST_PATTERN,
@@ -1317,6 +1252,8 @@ static int sc200pc_probe(struct i2c_client *client)
 		dev_err(dev, "failed to create v4l2 controls: %d\n", ret);
 		goto err_ctrls_free;
 	}
+
+	v4l2_ctrl_cluster(3, &sensor->exposure);
 
 	sensor->sd.ctrl_handler = &sensor->ctrls;
 
