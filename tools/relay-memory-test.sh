@@ -62,9 +62,12 @@ echo "$UNIT, PID $pid, $device, $cycles cycles of $frames frames"
 printf '%5s %10s %10s %10s %10s\n' cycle RssAnon VmSwap "sum (kB)" change
 sample 0
 for ((i = 1; i <= cycles; i++)); do
-    if ! timeout 30 v4l2-ctl -d "$device" --stream-mmap --stream-count="$frames" \
-            > /dev/null 2>&1; then
-        echo "Cycle $i got no $frames frames in 30 s: is the camera in use or failing?" >&2
+    # v4l2-ctl exits 0 even when streaming could not start, so count the "<" it
+    # prints for each frame.
+    got=$({ timeout 30 v4l2-ctl -d "$device" --stream-mmap --stream-count="$frames" \
+        2>&1 || true; } | tr -cd '<' | wc -c)
+    if ((got < frames)); then
+        echo "Cycle $i got $got of $frames frames in 30 s: is the camera in use or failing?" >&2
         echo "See: journalctl -u $UNIT" >&2
         exit 1
     fi
