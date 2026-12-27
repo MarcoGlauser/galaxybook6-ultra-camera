@@ -5,13 +5,18 @@ reaches 16.7 ms and 15.5x analogue gain together, then 25 ms / 25x and
 32 ms / 37x. In ordinary indoor light the AE therefore settles at 1/60 s with
 the analogue gain at its ceiling, which is where the grain comes from.
 
-This moves the second and third breakpoints to 33.3 ms and 41.7 ms, so the
-AE settles near a full 30 fps frame instead of 1/60 s (measured: 31.6 ms
-instead of 16.7 ms at the same gain in ordinary indoor light). Moving the
-second breakpoint to 41.7 ms as well made the AE settle at 25 ms instead:
-the plan interpolates exposure and gain together and the AE rounds to the
-flicker grid, so it is not a plain "exposure first, then gain" table. Gains
-are left alone.
+This moves the second and third breakpoints to 31 ms and 40 ms, so the AE
+settles near a full 30 fps frame instead of 1/60 s. The sensor needs 144 lines
+(2.1 ms) of each frame outside the exposure, so 31.2 ms is the longest exposure
+that keeps 30 fps, and 40 ms, the longest the sensor driver accepts, is a whole
+number of 100 Hz flicker periods at 23.7 fps.
+
+An earlier version used 33.3 ms and 41.7 ms, with a driver that exposed for
+half the requested time. The AE then settled on a request of 31.6 ms instead
+of 16.7 ms at the same gain in ordinary indoor light. Moving the second
+breakpoint to 41.7 ms as well made it settle on 25 ms instead: the plan
+interpolates exposure and gain together and the AE rounds to the flicker grid,
+so it is not a plain "exposure first, then gain" table. Gains are left alone.
 
 The plan is stored several times (16.16 fixed-point and float gain
 variants); every copy starts with the same exposure-time row and all are
@@ -26,7 +31,7 @@ import struct
 import sys
 
 FACTORY = (1, 7896, 16666, 25000, 32000, 100000)
-STRETCHED = (1, 7896, 33333, 41666, 41666, 100000)
+STRETCHED = (1, 7896, 31000, 40000, 40000, 100000)
 
 
 def word_sum(buf, start, end):
