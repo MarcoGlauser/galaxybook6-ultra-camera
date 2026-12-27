@@ -42,8 +42,8 @@ please report it.
   IPU7), using Intel's camera software and the picture tuning from Samsung's
   Windows driver. This gives automatic exposure, white balance and noise
   reduction, and uses little CPU.
-- Delivers 1920×1080 video at 30 fps, slowing to 24 fps in dim light to get a
-  brighter picture.
+- Delivers 1920×1080 video at 30 fps, slowing to about 24 fps in dim light to
+  get a brighter picture.
 - Keeps the camera off until an app uses it, and turns it off again when the
   last app stops.
 
@@ -254,9 +254,10 @@ SC200PC ─CSI─▶ IPU7 ISYS ─▶ Intel camera HAL (PSYS, 3A) ─▶ icamera
 - **Tuning.** The Windows `.aiqb` loads as is, except that one LAIQ record
   (`0x108`) is a newer version than the Linux AIC understands; it and two
   related records are taken from Intel's Linux OV08X40 tuning, which halves
-  the colour noise. The AE exposure plan is stretched so AE uses the whole
-  frame before raising gain. `icamerasrc` gets an `fps-range` property so AE
-  may stretch the frame down to 24 fps; analogue gain is capped at 11x.
+  the colour noise. The AE exposure plan is stretched to 31 ms, the most that
+  fits a 30 fps frame, and then 40 ms. `icamerasrc` gets an `fps-range`
+  property so AE may stretch the frame down to about 24 fps; analogue gain is
+  capped at 11x.
 
 `ipu7-hal/` holds these tools and patches, plus the test scripts used to
 develop them (`run.sh`, `control-test.sh`, `noise-measure.py` and others);
@@ -307,14 +308,21 @@ step.
 Further changes, also matched against the Windows driver:
 
 - **Group hold.** Every exposure, gain and frame-length update is wrapped in
-  `0x3812 = 0x00 … 0x30`, as the Windows driver does, so the values change
-  on the same frame.
+  `0x3812 = 0x00 … 0x30`, as the Windows driver does. Each update writes all
+  three values, and launch mode `0x3802 = 0x03` makes them take effect
+  together at the next frame boundary. (The init table's mode, `0x01`, applies
+  them in the middle of a frame.)
 - **Controls before stream-on.** Exposure and gain are programmed while the
   sensor is still in standby, so the first frames do not go out at the init
   table's own values.
 - **Automatic frame extension.** When an exposure no longer fits the frame,
-  the driver lengthens it, down to 24 fps (`SC200PC_FPS_MIN`). The Windows
+  the driver lengthens it, down to 23.7 fps, where 40 ms fits. The Windows
   driver likewise rewrites the frame length with every exposure update.
+
+The exposure registers count half lines, and the exposure must stay 144 lines
+shorter than the frame. Both figures, and the launch mode, were measured with
+[another driver](https://github.com/z4ziggy/galaxybook6-camera) for the same
+sensor and mode table, not yet with this one.
 
 ## Kernel updates
 
