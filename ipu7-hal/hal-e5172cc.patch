@@ -13,6 +13,34 @@ index a8aad3f..be252e8 100644
  
      bool useLinearGamma = false;
      applyMediaFormat(aiqResults, &inputParams->media_format, &useLinearGamma, settingSequence);
+diff --git a/src/core/SensorHwCtrl.cpp b/src/core/SensorHwCtrl.cpp
+index 65d26b7..f7ca0b5 100644
+--- a/src/core/SensorHwCtrl.cpp
++++ b/src/core/SensorHwCtrl.cpp
+@@ -54,8 +54,9 @@ SensorHwCtrl::SensorHwCtrl(int cameraId, V4L2Subdevice* pixelArraySubdev,
+      * Try to call V4L2_CID_LINE_LENGTH_PIXELS, if failed, it means llp can't
+      * be read directly from sensor. Then calculate it with HBlank.
+      * fll will be in the same case.
++     * Only the CRL module has the control; don't log an error for other drivers.
+      */
+-    if (mPixelArraySubdev != nullptr) {
++    if ((mPixelArraySubdev != nullptr) && PlatformData::isUsingCrlModule(mCameraId)) {
+         int llp = 0;
+         const int status = mPixelArraySubdev->GetControl(V4L2_CID_LINE_LENGTH_PIXELS, &llp);
+         if (status == OK) {
+@@ -547,7 +548,11 @@ int SensorHwCtrl::setAWB(float r_per_g, float b_per_g) {
+ // CRL_MODULE_S
+ int SensorHwCtrl::setFrameRate(float fps) {
+     HAL_TRACE_CALL(CAMERA_DEBUG_LOG_LEVEL2);
+-    CheckAndLogError(mSensorOutputSubdev == nullptr, NO_INIT, "sensor output sub device is not set");
++    if (mSensorOutputSubdev == nullptr) {
++        // Not an error: only CRL sensors have it, the others get their rate through VBLANK.
++        LOG2("@%s, no sensor output sub device, skip", __func__);
++        return OK;
++    }
+ 
+     struct v4l2_queryctrl query;
+     CLEAR(query);
 diff --git a/src/core/processingUnit/PipeManager.cpp b/src/core/processingUnit/PipeManager.cpp
 index 5307f1f..534f343 100644
 --- a/src/core/processingUnit/PipeManager.cpp
