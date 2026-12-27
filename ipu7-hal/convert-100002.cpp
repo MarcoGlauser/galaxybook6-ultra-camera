@@ -128,6 +128,33 @@ static uint32_t getWord(const uint8_t* record, int word) {
 }
 
 /*
+ * Make room for the AWB statistics (rgbs_grid_1_1, 15021). For a picture 1920
+ * or more pixels wide Windows measures 30x67 cells of 64x16 pixels, the Linux
+ * AIC 60x67 of 32x16. With the Windows size the ISP left out the lower half of
+ * the picture, and the AIC read past the end of the buffer: junk in the AE and
+ * AWB input, and now and then a crash. The averages (odr_awb_std, 1338, link 5)
+ * take 8 bytes per cell. Their size is in the link, in 16-bit units in the
+ * output resolution, and rounded up to 64 in the top half of words 11, 18 and
+ * 24 of the output record. The saturation output already has one byte for each
+ * of the 60x67 cells, and narrower pictures have the same grid on both.
+ */
+static void fixAwbBuffer(GraphConfiguration100002& d) {
+    auto& lb = d.lbffBayerOuterNodeConfiguration;
+    StaticGraphKernelRes& grid = lb.resolutionInfos[rcbIndex<Dst>(findKernel<Dst>(15021))];
+    if (grid.input_width < 1920)
+        return;
+
+    const uint32_t size = d.linkConfigurations[5].bufferSize * 2;
+    d.linkConfigurations[5].bufferSize = size;
+    grid.output_width = static_cast<int32_t>(size / 2);
+    lb.resolutionHistories[historyIndex<Dst>(findKernel<Dst>(1338))].output_width =
+        grid.output_width;
+    uint8_t* r = kernelApi<Dst>(lb.systemApiConfiguration, 1338);
+    for (int word : {11, 18, 24})
+        setWord(r, word, (getWord(r, word) & 0xffffU) | ((size + 63) / 64 * 64 << 16));
+}
+
+/*
  * Align the converted setting with what Intel's Linux graph 100002 carries
  * (compared against OV08X40_KAFE799.IPU75XA.bin from the same release):
  *
@@ -158,6 +185,7 @@ static void linuxize(GraphConfiguration100002& d) {
         setWord(ifd, 36, 0x00010000U);
         lb.bppInfos[findKernel<Dst>(55223)].output_bpp = 16;
     }
+    fixAwbBuffer(d);
     // bxt_blc, linearization, ccm_3a, aestatistics: byte 4; rgbs_grid: byte 5.
     for (uint16_t uuid : {11700, 10326, 62344, 55073})
         if (uint8_t* r = kernelApi<Dst>(api, uuid))
