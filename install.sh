@@ -129,6 +129,18 @@ if [[ $kernel == *-generic ]]; then
 fi
 apt-get install -y "linux-headers-$kernel" "${packages[@]}"
 
+has_ipu7() {  # kernel
+    modinfo -k "$1" intel_ipu7 > /dev/null 2>&1
+}
+
+step="checking the running kernel"
+# The kernel must have the staging IPU7 driver.
+if ! has_ipu7 "$kernel"; then
+    echo "Kernel $kernel has no intel_ipu7 driver. It is in Linux 6.17 and newer," >&2
+    echo "until the kernel drops it from staging in favour of intel_ipu6." >&2
+    exit 1
+fi
+
 # --- Test builds ---------------------------------------------------------------
 
 # Everything is built before anything installed is replaced, so a failed
@@ -139,10 +151,6 @@ apt-get install -y "linux-headers-$kernel" "${packages[@]}"
 step="building the Intel camera stack"
 builder=${SUDO_USER:-root}
 sudo -u "$builder" env VARIANT=system "$HERE/ipu7-hal/build.sh"
-
-has_ipu7() {  # kernel
-    modinfo -k "$1" intel_ipu7 > /dev/null 2>&1
-}
 
 # Whether the kernel comes with PSYS itself. DKMS moves such a module out of
 # /lib/modules when it installs its own.
@@ -185,14 +193,6 @@ test_build() {  # kernel
         fi
     done
 }
-
-step="checking the running kernel"
-# The kernel must have the staging IPU7 driver.
-if ! has_ipu7 "$kernel"; then
-    echo "Kernel $kernel has no intel_ipu7 driver. It is in Linux 6.17 and newer," >&2
-    echo "until the kernel drops it from staging in favour of intel_ipu6." >&2
-    exit 1
-fi
 
 # The running kernel has to work. The other installed kernels get the modules
 # too, but one they do not build for only gets a warning.
