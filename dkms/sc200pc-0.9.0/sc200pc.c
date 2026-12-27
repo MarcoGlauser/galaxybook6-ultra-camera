@@ -35,12 +35,20 @@
 #include <linux/pm_runtime.h>
 #include <linux/property.h>
 #include <linux/regulator/consumer.h>
+#include <linux/version.h>
 #include <media/v4l2-ctrls.h>
 #include <media/v4l2-device.h>
 #include <media/v4l2-fwnode.h>
 #include <media/v4l2-subdev.h>
 
 #define SC200PC_DRV_NAME "sc200pc"
+
+/* Linux 7.4 passes the calling client to set_fmt and get_selection. */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 4, 0)
+#define SC200PC_CLIENT_INFO_ARG	const struct v4l2_subdev_client_info *ci,
+#else
+#define SC200PC_CLIENT_INFO_ARG
+#endif
 
 /* Register addresses (SmartSens SC20x family, verified against SC202CS). */
 #define SC200PC_REG_SLEEP_MODE		0x0100
@@ -1047,6 +1055,7 @@ static int sc200pc_enum_frame_interval(struct v4l2_subdev *sd,
 }
 
 static int sc200pc_get_selection(struct v4l2_subdev *sd,
+				 SC200PC_CLIENT_INFO_ARG
 				 struct v4l2_subdev_state *state,
 				 struct v4l2_subdev_selection *sel)
 {
@@ -1083,6 +1092,7 @@ static int sc200pc_get_fmt(struct v4l2_subdev *sd,
 }
 
 static int sc200pc_set_fmt(struct v4l2_subdev *sd,
+			   SC200PC_CLIENT_INFO_ARG
 			   struct v4l2_subdev_state *state,
 			   struct v4l2_subdev_format *fmt)
 {
