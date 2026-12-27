@@ -2,7 +2,7 @@
 #
 # ipu-bridge.c is not part of the kernel headers, so the copy matching the
 # target kernel (tag vX.Y.Z, falling back to vX.Y) is fetched from kernel.org
-# stable and the two-line SSLC2000 entry is added to it.
+# stable or its GitHub mirror and the two-line SSLC2000 entry is added to it.
 
 KVER ?= $(shell uname -r)
 KDIR ?= /lib/modules/$(KVER)/build
@@ -11,8 +11,19 @@ CLANG := $(if $(shell grep -s '^CONFIG_CC_IS_CLANG=y' $(KDIR)/.config),LLVM=1)
 
 KMM    := $(shell echo $(KVER) | sed -E 's/^([0-9]+\.[0-9]+).*/\1/')
 KPATCH := $(shell echo $(KVER) | sed -nE 's/^[0-9]+\.[0-9]+\.([1-9][0-9]*).*/\1/p')
-TAGS   := $(if $(KPATCH),v$(KMM).$(KPATCH)) v$(KMM)
-URL    := https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/plain/drivers/media/pci/intel/ipu-bridge.c?h=
+# Release candidates: 7.4.0-070400rc7-generic (Ubuntu mainline), 7.4.0-rc7
+KRC    := $(shell echo $(KVER) | sed -nE 's/.*[-0-9](rc[0-9]+).*/\1/p')
+TAGS   := $(if $(KPATCH),v$(KMM).$(KPATCH)) $(if $(KRC),v$(KMM)-$(KRC)) v$(KMM)
+
+# Two sources, since kernel.org rate-limits and has outages. What was fetched
+# is kept in CACHE, so rebuilding for the same kernel works offline.
+SRC    := drivers/media/pci/intel/ipu-bridge.c
+KORG   := https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/plain
+GITHUB := https://raw.githubusercontent.com/gregkh/linux
+CACHE  ?= /var/cache/galaxybook6-camera
+CURL   := curl -fsSL --connect-timeout 10 --retry 2 --retry-delay 2 \
+	  --retry-all-errors --retry-max-time 60
+
 # Samsung/SmartSens SC200PC. No link frequencies listed, so the fwnode
 # property is omitted and ISYS takes the rate from the sensor driver's
 # V4L2_CID_LINK_FREQ control.
@@ -23,8 +34,18 @@ all: ipu-bridge.c
 
 ipu-bridge.c:
 	@set -e; src=; for tag in $(TAGS); do \
-		if curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors \
-			-o $@.tmp '$(URL)'$$tag; then src=$$tag; break; fi; \
+		dir='$(CACHE)'/$$tag; \
+		if [ -s "$$dir/$@" ]; then \
+			cp "$$dir/$@" $@.tmp; src="$$tag (cached)"; break; \
+		fi; \
+		for url in '$(KORG)/$(SRC)?h='$$tag '$(GITHUB)/'$$tag'/$(SRC)'; do \
+			$(CURL) -o $@.tmp "$$url" || continue; \
+			grep -q 'ipu_supported_sensors\[\] = {' $@.tmp || continue; \
+			src=$$tag; \
+			{ mkdir -p "$$dir" && cp $@.tmp "$$dir/$@.tmp" && \
+				mv "$$dir/$@.tmp" "$$dir/$@"; } 2>/dev/null || true; \
+			break 2; \
+		done; \
 	done; \
 	[ -n "$$src" ] || { echo "cannot fetch ipu-bridge.c for $(KVER) (tried: $(TAGS))" >&2; exit 1; }; \
 	if grep -q '"SSLC2000"' $@.tmp; then mv $@.tmp $@; \
