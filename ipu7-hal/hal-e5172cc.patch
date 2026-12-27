@@ -104,6 +104,33 @@ index 60fdb54..43c3533 100644
      // pair of streamid and pipeLine for YUV reprocessing
      std::map<int32_t, std::shared_ptr<PipeLine>> mYuvPipeLine;
      std::vector<PortMapping> mYuvInputMaps;
+diff --git a/src/iutils/CameraLog.cpp b/src/iutils/CameraLog.cpp
+index 81aba08..6858a35 100644
+--- a/src/iutils/CameraLog.cpp
++++ b/src/iutils/CameraLog.cpp
+@@ -157,6 +157,10 @@ static void initLogSinks() {
+ #else
+ #endif
+     globalLogSink = new StdconLogSink();
++    // stdout is block-buffered when it is a pipe (the journal), which delays messages by
++    // hours. The sink flushes its own; this covers the closed libraries' printf. It only
++    // works if nothing was printed before.
++    (void)setvbuf(stdout, nullptr, _IOLBF, 0);
+     LOG2("Enable Stdcon LOG");
+ }
+ 
+diff --git a/src/iutils/LogSink.cpp b/src/iutils/LogSink.cpp
+index cc63959..3a7dfaf 100644
+--- a/src/iutils/LogSink.cpp
++++ b/src/iutils/LogSink.cpp
+@@ -70,6 +70,7 @@ void StdconLogSink::sendOffLog(LogItem logItem) {
+     LogOutputSink::setLogTime(timeInfo);
+     fprintf(stdout, "[%s] CamHAL[%s] %s: %s\n", timeInfo,
+             icamera::cameraDebugLogToString(logItem.level), logItem.logTags, logItem.logEntry);
++    (void)fflush(stdout);
+ }
+ 
+ void LogOutputSink::setLogTime(char* timeBuf) {
 diff --git a/src/platformdata/gc/GraphConfig.cpp b/src/platformdata/gc/GraphConfig.cpp
 index 423fb63..d39ae89 100644
 --- a/src/platformdata/gc/GraphConfig.cpp
