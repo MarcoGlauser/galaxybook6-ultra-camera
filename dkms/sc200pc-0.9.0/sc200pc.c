@@ -35,12 +35,20 @@
 #include <linux/pm_runtime.h>
 #include <linux/property.h>
 #include <linux/regulator/consumer.h>
+#include <linux/version.h>
 #include <media/v4l2-ctrls.h>
 #include <media/v4l2-device.h>
 #include <media/v4l2-fwnode.h>
 #include <media/v4l2-subdev.h>
 
 #define SC200PC_DRV_NAME "sc200pc"
+
+/* Linux 7.4 passes the calling client to set_fmt and get_selection. */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 4, 0)
+#define SC200PC_CLIENT_INFO_ARG	const struct v4l2_subdev_client_info *ci,
+#else
+#define SC200PC_CLIENT_INFO_ARG
+#endif
 
 /* Register addresses (SmartSens SC20x family, verified against SC202CS). */
 #define SC200PC_REG_SLEEP_MODE		0x0100
@@ -482,39 +490,6 @@ static void sc200pc_update_exposure_range(struct sc200pc *sensor)
 				 SC200PC_EXPOSURE_MIN, max_exp, 1, def_exp);
 }
 
-static void sc200pc_log_key_regs(struct sc200pc *sensor, const char *tag)
-{
-	static const struct {
-		u16 reg;
-		const char *name;
-	} regs[] = {
-		{ SC200PC_REG_FLIP_MIRROR, "3221" },
-		{ SC200PC_REG_DIGITAL_GAIN_H, "3e06" },
-		{ SC200PC_REG_DIGITAL_GAIN_L, "3e07" },
-		{ SC200PC_REG_ANALOGUE_GAIN_COARSE, "3e08" },
-		{ SC200PC_REG_ANALOGUE_GAIN_FINE, "3e09" },
-		{ SC200PC_REG_BLACK_LEVEL, "3901" },
-		{ SC200PC_REG_VTS_H, "320e" },
-		{ SC200PC_REG_VTS_L, "320f" },
-	};
-	char buf[160];
-	int i, len = 0;
-
-	for (i = 0; i < ARRAY_SIZE(regs); i++) {
-		u8 val;
-		int ret = sc200pc_read_reg(sensor, regs[i].reg, &val);
-
-		if (ret)
-			len += scnprintf(buf + len, sizeof(buf) - len,
-					 "%s=<err:%d> ", regs[i].name, ret);
-		else
-			len += scnprintf(buf + len, sizeof(buf) - len,
-					 "%s=0x%02x ", regs[i].name, val);
-	}
-
-	dev_info(sensor->dev, "%s: %s\n", tag, buf);
-}
-
 static int sc200pc_set_vts(struct sc200pc *sensor, u16 vts)
 {
 	int ret;
@@ -760,8 +735,6 @@ static int sc200pc_s_ctrl(struct v4l2_ctrl *ctrl)
 		break;
 	case V4L2_CID_DIGITAL_GAIN:
 		ret = sc200pc_set_digital_gain(sensor, ctrl->val);
-		if (!ret)
-			sc200pc_log_key_regs(sensor, "digital-gain update");
 		break;
 	case V4L2_CID_TEST_PATTERN:
 		/*
@@ -896,8 +869,8 @@ static int sc200pc_identify(struct sc200pc *sensor)
 				     "unexpected chip ID 0x%04x, expected 0x%04x\n",
 				     chip_id, SC200PC_CHIP_ID);
 
-	dev_info(sensor->dev, "detected SC200PC (chip ID 0x%04x, rev 0x%02x)\n",
-		 chip_id, rev);
+	dev_dbg(sensor->dev, "detected SC200PC (chip ID 0x%04x, rev 0x%02x)\n",
+		chip_id, rev);
 	return 0;
 }
 
@@ -905,14 +878,12 @@ static int sc200pc_start_streaming(struct sc200pc *sensor)
 {
 	int ret;
 
-	dev_info(sensor->dev, "writing init table (%zu entries)...\n",
-		 ARRAY_SIZE(sc200pc_1928x1088_raw10_30fps) - 1);
+	dev_dbg(sensor->dev, "writing init table (%zu entries)...\n",
+		ARRAY_SIZE(sc200pc_1928x1088_raw10_30fps) - 1);
 
 	ret = sc200pc_write_array(sensor, sc200pc_1928x1088_raw10_30fps);
 	if (ret)
 		return ret;
-
-	sc200pc_log_key_regs(sensor, "post-init regs");
 
 	/*
 	 * The init table programs SC200PC_VTS_DEF. Exposure programming below
@@ -930,14 +901,12 @@ static int sc200pc_start_streaming(struct sc200pc *sensor)
 	if (ret)
 		return ret;
 
-	sc200pc_log_key_regs(sensor, "post-control regs");
-
 	/* Releasing sleep starts the MIPI output. */
 	ret = sc200pc_write_reg(sensor, SC200PC_REG_SLEEP_MODE, 0x01);
 	if (ret)
 		return ret;
 
-	dev_info(sensor->dev, "streaming started\n");
+	dev_dbg(sensor->dev, "streaming started\n");
 	return 0;
 }
 
@@ -958,7 +927,7 @@ static int sc200pc_s_stream(struct v4l2_subdev *sd, int enable)
 	struct sc200pc *sensor = to_sc200pc(sd);
 	int ret = 0;
 
-	dev_info(sensor->dev, "s_stream(enable=%d) called\n", enable);
+	dev_dbg(sensor->dev, "s_stream(enable=%d) called\n", enable);
 
 	mutex_lock(&sensor->lock);
 
@@ -1005,8 +974,8 @@ static int sc200pc_enum_frame_size(struct v4l2_subdev *sd,
 {
 	struct sc200pc *sensor = to_sc200pc(sd);
 
-	dev_info(sensor->dev, "enum_frame_size idx=%u code=0x%x\n",
-		 fse->index, fse->code);
+	dev_dbg(sensor->dev, "enum_frame_size idx=%u code=0x%x\n",
+		fse->index, fse->code);
 
 	if (fse->index)
 		return -EINVAL;
@@ -1028,9 +997,9 @@ static int sc200pc_enum_frame_interval(struct v4l2_subdev *sd,
 {
 	struct sc200pc *sensor = to_sc200pc(sd);
 
-	dev_info(sensor->dev,
-		 "enum_frame_interval idx=%u code=0x%x %ux%u\n",
-		 fie->index, fie->code, fie->width, fie->height);
+	dev_dbg(sensor->dev,
+		"enum_frame_interval idx=%u code=0x%x %ux%u\n",
+		fie->index, fie->code, fie->width, fie->height);
 
 	if (fie->index)
 		return -EINVAL;
@@ -1047,6 +1016,7 @@ static int sc200pc_enum_frame_interval(struct v4l2_subdev *sd,
 }
 
 static int sc200pc_get_selection(struct v4l2_subdev *sd,
+				 SC200PC_CLIENT_INFO_ARG
 				 struct v4l2_subdev_state *state,
 				 struct v4l2_subdev_selection *sel)
 {
@@ -1055,7 +1025,7 @@ static int sc200pc_get_selection(struct v4l2_subdev *sd,
 	if (sel->pad != 0)
 		return -EINVAL;
 
-	dev_info(sensor->dev, "get_selection target=%u\n", sel->target);
+	dev_dbg(sensor->dev, "get_selection target=%u\n", sel->target);
 
 	switch (sel->target) {
 	case V4L2_SEL_TGT_CROP:
@@ -1083,6 +1053,7 @@ static int sc200pc_get_fmt(struct v4l2_subdev *sd,
 }
 
 static int sc200pc_set_fmt(struct v4l2_subdev *sd,
+			   SC200PC_CLIENT_INFO_ARG
 			   struct v4l2_subdev_state *state,
 			   struct v4l2_subdev_format *fmt)
 {
@@ -1134,13 +1105,12 @@ static int sc200pc_parse_firmware(struct sc200pc *sensor)
 	sensor->mipi_port = 0;
 	sensor->mipi_mbps = 0;
 
-	dev_info(sensor->dev,
-		 "fwnode=%p acpi=%d software=%d acpi-companion=%s hid=%s\n",
-		 fwnode,
-		 fwnode ? is_acpi_node(fwnode) : 0,
-		 fwnode ? is_software_node(fwnode) : 0,
-		 adev ? acpi_dev_name(adev) : "<none>",
-		 adev ? acpi_device_hid(adev) : "<none>");
+	dev_dbg(sensor->dev,
+		"fwnode acpi=%d software=%d acpi-companion=%s hid=%s\n",
+		fwnode ? is_acpi_node(fwnode) : 0,
+		fwnode ? is_software_node(fwnode) : 0,
+		adev ? acpi_dev_name(adev) : "<none>",
+		adev ? acpi_device_hid(adev) : "<none>");
 
 	ep = fwnode_graph_get_next_endpoint(dev_fwnode(sensor->dev), NULL);
 	if (!ep) {
@@ -1161,10 +1131,10 @@ static int sc200pc_parse_firmware(struct sc200pc *sensor)
 	    vep.bus_type == V4L2_MBUS_CSI2_CPHY)
 		sensor->mipi_lanes = vep.bus.mipi_csi2.num_data_lanes;
 
-	dev_info(sensor->dev,
-		 "firmware endpoint: bus_type=%u lanes=%u clock=%u port=%u\n",
-		 vep.bus_type, sensor->mipi_lanes, sensor->xclk_freq,
-		 sensor->mipi_port);
+	dev_dbg(sensor->dev,
+		"firmware endpoint: bus_type=%u lanes=%u clock=%u port=%u\n",
+		vep.bus_type, sensor->mipi_lanes, sensor->xclk_freq,
+		sensor->mipi_port);
 
 	fwnode_handle_put(ep);
 	return 0;

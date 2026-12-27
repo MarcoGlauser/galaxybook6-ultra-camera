@@ -3,7 +3,8 @@
 # Ubuntu kernels other than the one linux-modules-ipu7-generic is built for.
 #
 # The PSYS sources are from intel/ipu7-drivers (via Ubuntu's intel-ipu7-dkms,
-# git a88b1909). PSYS uses the core driver's structures, so it is built
+# git a88b1909), plus the bounds checks, page pinning fix and task cleanup from
+# later upstream. PSYS uses the core driver's structures, so it is built
 # against the staging IPU7 headers of the exact target kernel, fetched from
 # kernel.org stable or its GitHub mirror (tag vX.Y.Z, falling back to vX.Y),
 # not against the copies in ipu7-drivers, which differ.
