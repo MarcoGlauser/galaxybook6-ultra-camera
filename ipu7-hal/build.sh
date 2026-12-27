@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build Intel's IPU7 camera HAL and icamerasrc for the SC200PC, using the
-# Windows driver's graph settings and tuning. Everything is built in work/
-# (git-ignored).
+# Windows driver's graph settings and tuning, and a v4l2-relayd that restarts
+# a failed camera. Everything is built in work/ (git-ignored).
 #
 #   VARIANT=dev (default)  installs into work/prefix, for run.sh and
 #                          control-test.sh
@@ -29,14 +29,16 @@ rm -rf "$ROOT" ${DESTDIR:+"$DESTDIR"}
 HAL_REV=e5172cc          # PTL release for iot on 2025-12-10
 BINS_REV=ed16ac7         # matching ipu7-camera-bins
 ICAMERASRC_REV=4fb31db   # last icamerasrc before that
+RELAYD_REV=d6ec36a       # v4l2-relayd 0.2.0, as packaged by Ubuntu 26.04
 
 fetch() {  # repo dir rev [branch]
-    [[ -d $W/$2 ]] || git clone -q ${4:+-b $4} "https://github.com/intel/$1.git" "$W/$2"
+    [[ -d $W/$2 ]] || git clone -q ${4:+-b $4} "https://$1.git" "$W/$2"
     git -C "$W/$2" checkout -q "$3"
 }
-fetch ipu7-camera-hal hal "$HAL_REV"
-fetch ipu7-camera-bins bins "$BINS_REV"
-fetch icamerasrc icamerasrc "$ICAMERASRC_REV" icamerasrc_slim_api
+fetch github.com/intel/ipu7-camera-hal hal "$HAL_REV"
+fetch github.com/intel/ipu7-camera-bins bins "$BINS_REV"
+fetch github.com/intel/icamerasrc icamerasrc "$ICAMERASRC_REV" icamerasrc_slim_api
+fetch gitlab.com/vicamo/v4l2-relayd v4l2-relayd "$RELAYD_REV"
 
 # Build-time pkg-config files point at the staged copy; the installed ones
 # keep the final prefix.
@@ -77,6 +79,17 @@ mkdir -p "$BUILD/icamerasrc"
 (cd "$BUILD/icamerasrc" && export CHROME_SLIM_CAMHAL=ON &&
     "$W/icamerasrc/configure" --prefix="$PREFIX" > /dev/null &&
     make -j"$(nproc)" > /dev/null && make install DESTDIR="$DESTDIR" > /dev/null)
+
+# v4l2-relayd (v4l2-relayd-d6ec36a.patch). The packaged one stops the input when
+# it fails and leaves the client without frames until it reconnects; this one
+# retries for as long as the client is there. It is a single source file.
+git -C "$W/v4l2-relayd" checkout -q -- .
+git -C "$W/v4l2-relayd" apply "$HERE/v4l2-relayd-d6ec36a.patch"
+mkdir -p "$ROOT/bin"
+read -ra relayd_flags < <(pkg-config --cflags --libs \
+    glib-2.0 gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0)
+gcc -O2 -Wall -DG_LOG_DOMAIN='"v4l2_relayd"' -DV4L2_RELAYD_VERSION='"0.2.0"' \
+    -o "$ROOT/bin/v4l2-relayd" "$W/v4l2-relayd/src/v4l2-relayd.c" "${relayd_flags[@]}"
 
 C=$ROOT/etc/camera/ipu75xa
 
