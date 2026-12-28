@@ -111,6 +111,13 @@ put() {  # installed file...
     done
 }
 
+# Whether an initramfs holds modules that dracut/galaxybook6-camera.conf omits.
+has_camera_modules() {  # image
+    local list
+    list=$(lsinitrd "$1" 2>/dev/null) || return 1
+    grep -qE '/(intel[-_]ipu[67]([-_](isys|psys))?|ipu[-_]bridge|sc200pc|v4l2loopback)\.ko' <<< "$list"
+}
+
 # --- Windows driver files ------------------------------------------------------
 
 step="getting the Windows driver files"
@@ -274,6 +281,23 @@ for k in "${kernels[@]}"; do
     done
 done
 
+# --- Boot images ---------------------------------------------------------------------
+
+# An initramfs that dracut built before the settings above may hold the camera
+# modules already. Rebuild only those.
+step="checking the initramfs images"
+bad_images=()
+if command -v lsinitrd >/dev/null && command -v update-initramfs >/dev/null; then
+    for image in /boot/initrd.img-*; do
+        k=${image#/boot/initrd.img-}
+        [[ -f $image && -d /lib/modules/$k ]] && has_camera_modules "$image" || continue
+        echo "Taking the camera modules out of $image..."
+        if ! update-initramfs -u -k "$k" || has_camera_modules "$image"; then
+            bad_images+=("$image")
+        fi
+    done
+fi
+
 # --- IPU7 hardware ISP -------------------------------------------------------------
 
 # Swap the new version in by renaming, so a failed copy leaves the old one.
@@ -327,6 +351,10 @@ if [[ ${#failed[@]} -gt 0 ]]; then
     echo "camera may not work when you boot them: ${failed[*]}" >&2
 fi
 driver=$(readlink /sys/bus/pci/devices/0000:00:05.0/driver || true)
+if [[ ${#bad_images[@]} -gt 0 ]]; then
+    echo "WARNING: these boot images still hold the camera modules, so the camera may not" >&2
+    echo "work after booting them (README, \"Kernel updates\"): ${bad_images[*]}" >&2
+fi
 if [[ ${driver##*/} == intel-ipu6 ]]; then
     echo "NOTE: the ipu6 driver holds the camera's IPU now. After the reboot the ipu7"
     echo "driver should have it (/etc/modprobe.d/galaxybook6-ipu7.conf)."

@@ -373,7 +373,8 @@ installer adds `/etc/dracut.conf.d/galaxybook6-camera.conf` to keep the
 camera modules out of it. Otherwise dracut copies them into the initramfs of
 the next kernel, where the IPU7 probes before its firmware is reachable
 (`ipu7ptl_fw.bin failed with error -2`) and the camera stays dead until the
-driver is rebound. If an older install hit this, rebind it without a reboot:
+driver is rebound. The installer also rebuilds boot images that already hold
+these modules. If an older install hit this, rebind it without a reboot:
 
 ```bash
 echo 0000:00:05.0 | sudo tee /sys/bus/pci/drivers/intel-ipu7/bind
