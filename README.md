@@ -319,10 +319,14 @@ Further changes, also matched against the Windows driver:
   the driver lengthens it, down to 23.7 fps, where 40 ms fits. The Windows
   driver likewise rewrites the frame length with every exposure update.
 
-The exposure registers count half lines, and the exposure must stay 144 lines
-shorter than the frame. Both figures, and the launch mode, were measured with
+The exposure registers count half lines. `sc200pc.sys` doubles the line count
+before writing them in its two-exposure mode, but not in the normal mode, so
+this driver differs from it there on purpose. On the laptop, a request for 2712
+lines (40 ms) gives 23.9 fps; if the registers counted whole lines, the frame
+would have to be twice as long. The 144 lines the exposure must stay shorter
+than the frame, and the launch mode, were measured with
 [another driver](https://github.com/z4ziggy/galaxybook6-camera) for the same
-sensor and mode table, not yet with this one.
+sensor and mode table; the Windows driver keeps launch mode `0x01`.
 
 ## Kernel updates
 
