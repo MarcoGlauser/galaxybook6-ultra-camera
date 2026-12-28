@@ -84,8 +84,10 @@ static int ipu7_psys_get_userpages(struct ipu7_dma_buf_attach *attach)
 	flags = FOLL_WRITE | FOLL_FORCE | FOLL_LONGTERM;
 	nr = pin_user_pages_fast(start & PAGE_MASK, npages,
 				 flags, pages);
-	if (nr < npages)
+	if (nr < npages) {
+		ret = nr < 0 ? nr : -EFAULT;
 		goto error;
+	}
 
 	attach->pages = pages;
 	attach->npages = npages;
@@ -103,7 +105,7 @@ static int ipu7_psys_get_userpages(struct ipu7_dma_buf_attach *attach)
 error_up_read:
 	mmap_read_unlock(current->mm);
 error:
-	if (nr)
+	if (nr > 0)
 		unpin_user_pages(pages, nr);
 
 	kvfree(pages);
@@ -834,7 +836,7 @@ static long ipu_psys_graph_open(struct ipu_psys_graph_info *graph,
 				struct ipu7_psys_fh *fh)
 {
 	struct ipu7_psys *psys = fh->psys;
-	int ret = 0;
+	int ret;
 
 	if (fh->ip->graph_state != IPU_MSG_GRAPH_STATE_CLOSED) {
 		dev_err(&psys->dev, "Wrong state %d to open graph %d\n",
@@ -853,13 +855,16 @@ static long ipu_psys_graph_open(struct ipu_psys_graph_info *graph,
 		return -EINVAL;
 	}
 
+	/* Task requests are checked against this; cleared again on failure. */
+	fh->ip->num_nodes = graph->num_nodes;
+
 	reinit_completion(&fh->ip->graph_open);
 
 	ret = ipu7_fw_psys_graph_open(graph, psys, fh->ip);
 	if (ret) {
 		dev_err(&psys->dev, "Failed to open graph %d\n",
 			fh->ip->graph_id);
-		return ret;
+		goto err_clear_nodes;
 	}
 
 	fh->ip->graph_state = IPU_MSG_GRAPH_STATE_OPEN_WAIT;
@@ -869,19 +874,41 @@ static long ipu_psys_graph_open(struct ipu_psys_graph_info *graph,
 	if (!ret) {
 		dev_err(&psys->dev, "Open graph %d timeout\n",
 			fh->ip->graph_id);
-		fh->ip->graph_state = IPU_MSG_GRAPH_STATE_CLOSED;
-		return -ETIMEDOUT;
+		ret = -ETIMEDOUT;
+		goto err_set_closed;
 	}
 
 	if (fh->ip->graph_state != IPU_MSG_GRAPH_STATE_OPEN) {
 		dev_err(&psys->dev, "Failed to set graph\n");
-		fh->ip->graph_state = IPU_MSG_GRAPH_STATE_CLOSED;
-		return -EINVAL;
+		ret = -EINVAL;
+		goto err_set_closed;
 	}
 
 	graph->graph_id = fh->ip->graph_id;
 
 	return 0;
+
+err_set_closed:
+	fh->ip->graph_state = IPU_MSG_GRAPH_STATE_CLOSED;
+err_clear_nodes:
+	fh->ip->num_nodes = 0;
+
+	return ret;
+}
+
+/* Take back tasks the firmware dropped when the graph closed. */
+static void ipu_psys_cleanup_running_task_queue(struct ipu7_psys_fh *fh)
+{
+	struct ipu7_psys_stream *ip = fh->ip;
+	struct ipu_psys_task_queue *tq;
+	struct ipu_psys_task_queue *tmp;
+
+	mutex_lock(&ip->task_mutex);
+	list_for_each_entry_safe(tq, tmp, &ip->tq_running_list, list) {
+		tq->task_state = IPU_MSG_TASK_STATE_DONE;
+		list_move_tail(&tq->list, &ip->tq_list);
+	}
+	mutex_unlock(&ip->task_mutex);
 }
 
 static long ipu_psys_graph_close(int graph_id, struct ipu7_psys_fh *fh)
@@ -905,6 +932,7 @@ static long ipu_psys_graph_close(int graph_id, struct ipu7_psys_fh *fh)
 	}
 
 	fh->ip->graph_state = IPU_MSG_GRAPH_STATE_CLOSE_WAIT;
+	fh->ip->num_nodes = 0;
 
 	ret = wait_for_completion_timeout(&fh->ip->graph_close,
 					  IPU_FW_CALL_TIMEOUT_JIFFIES);
@@ -919,6 +947,8 @@ static long ipu_psys_graph_close(int graph_id, struct ipu7_psys_fh *fh)
 		fh->ip->graph_state = IPU_MSG_GRAPH_STATE_CLOSED;
 		return -EINVAL;
 	}
+
+	ipu_psys_cleanup_running_task_queue(fh);
 
 	return 0;
 }
@@ -1463,6 +1493,15 @@ static void ipu7_psys_remove(struct auxiliary_device *auxdev)
 		debugfs_remove_recursive(psys->debugfsdir);
 #endif
 
+	/*
+	 * Runtime suspend closes the firmware device through the queues released
+	 * below. The interrupt handler's asynchronous put can still have one
+	 * queued or running, so finish it first and keep new ones out.
+	 */
+	pm_runtime_dont_use_autosuspend(dev);
+	pm_runtime_suspend(dev);
+	pm_runtime_disable(dev);
+
 	mutex_lock(&ipu7_psys_mutex);
 	ipu7_fw_psys_release(psys);
 	device_unregister(&psys->dev);
@@ -1473,6 +1512,9 @@ static void ipu7_psys_remove(struct auxiliary_device *auxdev)
 	mutex_destroy(&psys->mutex);
 
 	unregister_chrdev_region(ipu7_psys_dev_t, IPU_PSYS_NUM_DEVICES);
+
+	/* The bus driver enabled it, and a later probe relies on that. */
+	pm_runtime_enable(dev);
 
 	dev_info(dev, "removed\n");
 }

@@ -10,6 +10,7 @@
 > - support for any kernel with the staging IPU7 driver (XanMod, newer
 >   Ubuntu), not only Ubuntu's 7.0
 > - 1920×1080 NV12 output instead of 1280×720 YUY2
+> - a relay that restarts the camera by itself after a failure
 > - a fix for the camera dying after a kernel update on dracut systems
 >   (Ubuntu 26.04, Fedora)
 >
@@ -18,8 +19,7 @@
 
 Makes the built-in front camera of the **Samsung Galaxy Book6 Ultra** and
 **Galaxy Book6 Pro** work on Linux. After installing, the camera shows up as
-an ordinary webcam called **Virtual Camera** in Google Meet, Zoom, Teams in
-the browser, and other video apps.
+an ordinary webcam called **Virtual Camera** in browsers and other video apps.
 
 Tested on Ubuntu 26.04 LTS:
 
@@ -27,6 +27,12 @@ Tested on Ubuntu 26.04 LTS:
   (`7.0.0-34-generic`), tested upstream before this fork's changes
 - Galaxy Book6 Pro, XanMod kernels 7.2.15, 7.3.6 and 7.3.7, with this
   fork's changes
+
+Apps tested with this fork's 1080p NV12 output: Google Meet in Firefox (reading
+the camera directly, not through PipeWire) and GNOME Snapshot. **Chrome, Zoom,
+Teams and Firefox through PipeWire have not been tested with it.** If an app
+shows no picture, see [Settings](#settings) for the older YUY2 format, and
+please report it.
 
 ## What it does
 
@@ -36,8 +42,8 @@ Tested on Ubuntu 26.04 LTS:
   IPU7), using Intel's camera software and the picture tuning from Samsung's
   Windows driver. This gives automatic exposure, white balance and noise
   reduction, and uses little CPU.
-- Delivers 1920×1080 video at 30 fps, slowing to 24 fps in dim light to get a
-  brighter picture.
+- Delivers 1920×1080 video at 30 fps, slowing to about 24 fps in dim light to
+  get a brighter picture.
 - Keeps the camera off until an app uses it, and turns it off again when the
   last app stops.
 
@@ -52,12 +58,12 @@ Tested on Ubuntu 26.04 LTS:
 - **Use its own camera name.** The camera is listed as "Virtual Camera".
   Apps see a stand-in device that carries the picture; the real capture
   devices only deliver raw sensor data.
-- **Uninstall itself.** There is no uninstall script yet.
 
 ## Requirements
 
 - Ubuntu 26.04 on a Galaxy Book6 Ultra or Pro, with Ubuntu's kernel or any
-  other kernel that has the staging `intel_ipu7` driver (Linux 6.17 or newer)
+  other kernel that has the staging `intel_ipu7` driver (Linux 6.17 or newer,
+  see [Kernel updates](#kernel-updates))
 - Secure Boot with a Machine Owner Key enrolled (step 1 below), or Secure Boot
   turned off
 - An internet connection: the installer downloads Intel's camera software
@@ -80,7 +86,8 @@ sudo reboot
 
 At boot, MOK Manager appears: **Enroll MOK → Continue → Yes**, then the
 password. Skipping that screen discards the request. Confirm with
-`mokutil --test-key /var/lib/shim-signed/mok/MOK.der`.
+`mokutil --test-key /var/lib/shim-signed/mok/MOK.der`; the installer checks
+the same, and stops if Secure Boot is on and the key is not enrolled.
 
 ### 2. Install
 
@@ -92,14 +99,22 @@ sudo reboot
 ```
 
 The installer adds the packages it needs, builds the sensor driver and the
-`ipu_bridge` override through DKMS, builds Intel's camera HAL and
-`icamerasrc` (as your user, under `ipu7-hal/work/`, a few minutes; it
-downloads Intel's sources from GitHub), installs the result to
+`ipu_bridge` override through DKMS, builds Intel's camera HAL, `icamerasrc`
+and a patched `v4l2-relayd` (as your user, under `ipu7-hal/work/`, a few
+minutes; it downloads the sources from GitHub and GitLab), installs the result to
 `/opt/ipu7-camera`, and sets up the relay. After the reboot, pick
-**Virtual Camera** in the browser or in Zoom.
+**Virtual Camera** in the app.
+
+The modules are installed for every kernel on the system that has the IPU7
+driver and its headers, not only the running one.
 
 Running it again over an earlier installation of this repository replaces
-that installation.
+that installation. Everything is built before anything installed is touched,
+so a failed download or build leaves a working camera as it was.
+
+The installer stops if another DKMS package provides the same modules, such as
+[galaxybook6-camera](https://github.com/z4ziggy/galaxybook6-camera), and prints
+how to remove it.
 
 ### The Windows driver files
 
@@ -129,6 +144,17 @@ The files are checked against known checksums and copied to `win/`, which git
 ignores. A different driver version is refused, since the conversion has only
 been checked against this one.
 
+### Uninstall
+
+```bash
+sudo ./uninstall.sh
+sudo reboot
+```
+
+This removes the kernel modules, `/opt/ipu7-camera` and the configuration
+files, and brings back the kernel's own `ipu-bridge`. It keeps the Ubuntu
+packages and your own relay settings; add `--purge` to remove the settings too.
+
 ## Use
 
 Pick **Virtual Camera** as the camera in the app's video settings. In the
@@ -140,10 +166,44 @@ If the camera is missing, check the service that feeds it:
 systemctl status v4l2-relayd@sc200pc
 ```
 
-If its log repeats `VIDIOC_REQBUFS error: Device or resource busy`, another
-app holds a raw IPU7 node (`sudo fuser -v /dev/video*` names it). Installs
-from before 2026-12-07 let browsers list those nodes as "ipu7" cameras.
-Close that app, then restart the service.
+The full log is in `journalctl -b -u v4l2-relayd@sc200pc`. Messages to look for:
+
+- `Input failed: ... Retrying in N s.`: the camera could not start, or
+  delivered no frames for 10 seconds. The relay tries again by itself for as
+  long as an app is using the camera, waiting 1 to 30 seconds in between.
+- `VIDIOC_REQBUFS error: Device or resource busy`: another app holds a raw
+  IPU7 node (`sudo fuser -v /dev/video*` names it). Close that app; the next
+  retry then succeeds. Installs from before 2026-12-07 let browsers list those
+  nodes as "ipu7" cameras.
+- `Failed to update tuning 4`: appears on every start, also when the camera
+  works. Its cause is not known yet.
+
+The camera stops when the laptop goes to sleep, because the IPU7 driver refuses
+to suspend while it is streaming. After waking up, an app that was using the
+camera may need it turned off and on again.
+
+### Settings
+
+`/etc/v4l2-relayd.d/sc200pc.conf` holds the resolution, format, frame rate and
+gain range, and is replaced by every install. Put changes in
+`/etc/v4l2-relayd.d/sc200pc.local` instead: what is set there wins, and the
+installer leaves it alone. (If the settings in `sc200pc.conf` were changed, the
+installer saves them as `sc200pc.conf.bak`.)
+
+A setting replaces the whole variable. To change `fps-range` or `gain-range`,
+copy the complete `VIDEOSRC` line, which must still end in `! videoconvert`.
+
+For an app that does not take NV12, offer YUY2 instead, at some CPU cost:
+
+```bash
+echo 'FORMAT=YUY2' | sudo tee /etc/v4l2-relayd.d/sc200pc.local
+```
+
+Then close the apps using the camera and restart the relay:
+
+```bash
+sudo systemctl restart v4l2-relayd@sc200pc
+```
 
 ## How it works
 
@@ -165,7 +225,7 @@ The picture flows like this:
 ```
 SC200PC ─CSI─▶ IPU7 ISYS ─▶ Intel camera HAL (PSYS, 3A) ─▶ icamerasrc
                          ─▶ v4l2-relayd ─▶ v4l2loopback "Virtual Camera"
-                         ─▶ browsers via PipeWire, Zoom directly
+                         ─▶ apps, directly or via PipeWire
 ```
 
 - **Intel camera HAL** `intel/ipu7-camera-hal` at `e5172cc` (the PTL release
@@ -173,7 +233,10 @@ SC200PC ─CSI─▶ IPU7 ISYS ─▶ Intel camera HAL (PSYS, 3A) ─▶ icamera
   built by `ipu7-hal/build.sh`. Their versions are pinned: the converted
   graph settings depend on that release's data layout.
 - **v4l2-relayd** runs the HAL only while an application is streaming from
-  the loopback device, and closes the camera when the last one stops. The
+  the loopback device, and closes the camera when the last one stops.
+  `ipu7-hal/build.sh` builds it from the version Ubuntu packages, with a patch
+  that retries a failed camera. The service runs that copy in place of
+  `/usr/bin/v4l2-relayd`, which itself stays unchanged. The
   WirePlumber rule `51-ipu7-isp.conf` keeps browsers from also seeing the
   raw sensor as a second camera.
 - **Raw capture nodes.** The IPU7 adds about 32 raw `/dev/video*` nodes,
@@ -191,13 +254,16 @@ SC200PC ─CSI─▶ IPU7 ISYS ─▶ Intel camera HAL (PSYS, 3A) ─▶ icamera
 - **Tuning.** The Windows `.aiqb` loads as is, except that one LAIQ record
   (`0x108`) is a newer version than the Linux AIC understands; it and two
   related records are taken from Intel's Linux OV08X40 tuning, which halves
-  the colour noise. The AE exposure plan is stretched so AE uses the whole
-  frame before raising gain. `icamerasrc` gets an `fps-range` property so AE
-  may stretch the frame down to 24 fps; analogue gain is capped at 11x.
+  the colour noise. The AE exposure plan is stretched to 31 ms, the most that
+  fits a 30 fps frame, and then 40 ms. `icamerasrc` gets an `fps-range`
+  property so AE may stretch the frame down to about 24 fps; gain is
+  capped at 27 dB, of which the sensor supplies 15.5x (24 dB).
 
 `ipu7-hal/` holds these tools and patches, plus the test scripts used to
 develop them (`run.sh`, `control-test.sh`, `noise-measure.py` and others);
 run those as root or as a member of the `video` group.
+`tools/relay-memory-test.sh` opens and closes the camera repeatedly and shows
+whether the relay's memory keeps growing.
 `get-windows-files.sh` fetches and checks the Windows files, and
 `packages.txt` lists the Ubuntu packages the installer adds.
 
@@ -206,6 +272,8 @@ every push and weekly: the kernel modules against Ubuntu's current kernel,
 the Intel camera stack from Samsung's download, and then checks that the
 HAL's own reader accepts every configuration of the converted graph and that
 `icamerasrc` loads with the sensor configuration. It cannot test the camera.
+The weekly run also builds the modules against the newest mainline kernel or
+release candidate, and shows a warning if that fails.
 
 ## Sensor driver notes
 
@@ -240,14 +308,25 @@ step.
 Further changes, also matched against the Windows driver:
 
 - **Group hold.** Every exposure, gain and frame-length update is wrapped in
-  `0x3812 = 0x00 … 0x30`, as the Windows driver does, so the values change
-  on the same frame.
+  `0x3812 = 0x00 … 0x30`, as the Windows driver does. Each update writes all
+  three values, and launch mode `0x3802 = 0x03` makes them take effect
+  together at the next frame boundary. (The init table's mode, `0x01`, applies
+  them in the middle of a frame.)
 - **Controls before stream-on.** Exposure and gain are programmed while the
   sensor is still in standby, so the first frames do not go out at the init
   table's own values.
 - **Automatic frame extension.** When an exposure no longer fits the frame,
-  the driver lengthens it, down to 24 fps (`SC200PC_FPS_MIN`). The Windows
+  the driver lengthens it, down to 23.7 fps, where 40 ms fits. The Windows
   driver likewise rewrites the frame length with every exposure update.
+
+The exposure registers count half lines. `sc200pc.sys` doubles the line count
+before writing them in its two-exposure mode, but not in the normal mode, so
+this driver differs from it there on purpose. On the laptop, a request for 2712
+lines (40 ms) gives 23.9 fps; if the registers counted whole lines, the frame
+would have to be twice as long. The 144 lines the exposure must stay shorter
+than the frame, and the launch mode, were measured with
+[another driver](https://github.com/z4ziggy/galaxybook6-camera) for the same
+sensor and mode table; the Windows driver keeps launch mode `0x01`.
 
 ## Kernel updates
 
@@ -256,14 +335,25 @@ that has the in-tree staging `intel_ipu7` driver (Linux 6.17 or newer), not
 only Ubuntu's.
 
 - `ipu-bridge-sslc2000` fetches the kernel's own `ipu-bridge.c` for the exact
-  kernel version from kernel.org and adds the two-line `SSLC2000` entry.
+  kernel version from kernel.org (or, if that fails, from the stable tree's
+  mirror on GitHub) and adds the two-line `SSLC2000` entry.
   DKMS installs it to `/updates` so it overrides the in-tree module.
 - The hardware ISP needs Intel's PSYS module. Ubuntu's generic kernels ship
   it (`linux-modules-ipu7-generic`); on other kernels, such as XanMod,
   `ipu7-psys` builds it from intel/ipu7-drivers against the staging IPU7
-  headers of that kernel, also fetched from kernel.org.
+  headers of that kernel, fetched the same way.
 
-Building for a new kernel therefore needs a network connection.
+Building for a new kernel therefore needs a network connection. The fetched
+files are kept in `/var/cache/galaxybook6-camera`, so rebuilding for the same
+kernel does not.
+
+**Linux 7.4 and newer.** The kernel is moving IPU7 support from the staging
+`intel_ipu7` driver to `intel_ipu6`, and from 7.4 on `intel_ipu6` takes the
+device by default. That driver has no PSYS device, which the hardware ISP
+needs, so the installer adds `/etc/modprobe.d/galaxybook6-ipu7.conf` to give
+the device back to `intel_ipu7`. This has not been tested on a 7.4 kernel yet.
+The staging driver is announced to be removed; this camera stack will not work
+on a kernel without it until PSYS is available for `intel_ipu6`.
 
 On systems that build the initramfs with dracut (Ubuntu 26.04, Fedora), the
 installer adds `/etc/dracut.conf.d/galaxybook6-camera.conf` to keep the

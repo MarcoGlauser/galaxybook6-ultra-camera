@@ -2,12 +2,13 @@
 # v4l2-relayd (root) and are useless to apps. Browsers that read V4L2
 # directly (Chrome, Firefox) still list them as "ipu7" cameras, and picking
 # one takes the capture queue from the relay: Virtual Camera stays dark until
-# the browser is restarted.
+# the browser is restarted. (The ipu6 driver, which can drive the same hardware
+# from Linux 7.4 on, puts its own version number in the name.)
 #
 # Put the nodes on a seat that never has a session, so systemd-logind grants
 # the logged-in user no ACL on them (TAG-="uaccess" cannot do this: udev tags
 # are sticky). Root, and so the relay, keeps access. Must run before
 # 73-seat-late.rules.
 ACTION=="remove", GOTO="ipu7_isys_end"
-SUBSYSTEM=="video4linux", KERNEL=="video*", ATTR{name}=="Intel IPU7 ISYS*", ENV{ID_SEAT}="seat-ipu7-relay"
+SUBSYSTEM=="video4linux", KERNEL=="video*", ATTR{name}=="Intel IPU* ISYS*", ENV{ID_SEAT}="seat-ipu7-relay"
 LABEL="ipu7_isys_end"
