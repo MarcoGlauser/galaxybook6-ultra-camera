@@ -256,8 +256,8 @@ SC200PC ─CSI─▶ IPU7 ISYS ─▶ Intel camera HAL (PSYS, 3A) ─▶ icamera
   related records are taken from Intel's Linux OV08X40 tuning, which halves
   the colour noise. The AE exposure plan is stretched to 31 ms, the most that
   fits a 30 fps frame, and then 40 ms. `icamerasrc` gets an `fps-range`
-  property so AE may stretch the frame down to about 24 fps; analogue gain is
-  capped at 11x.
+  property so AE may stretch the frame down to about 24 fps; gain is
+  capped at 27 dB, of which the sensor supplies 15.5x (24 dB).
 
 `ipu7-hal/` holds these tools and patches, plus the test scripts used to
 develop them (`run.sh`, `control-test.sh`, `noise-measure.py` and others);
