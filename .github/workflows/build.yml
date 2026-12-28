@@ -53,7 +53,8 @@ jobs:
           kver=$(ls /lib/modules | head -1)
           echo "Kernel $kver"
           make -C "/lib/modules/$kver/build" M="$PWD/dkms/sc200pc-0.9.0" W=1 modules
-          # These fetch ipu-bridge.c / the staging IPU7 headers for $kver.
+          # These fetch what is not bundled for $kver: ipu-bridge.c, the
+          # staging IPU7 headers and Intel's PSYS sources.
           make -C dkms/ipu-bridge-sslc2000-1.0 KVER="$kver"
           make -C dkms/ipu7-psys-1.0 KVER="$kver"
 
@@ -121,7 +122,7 @@ jobs:
       - name: Install the newest mainline headers and their compiler
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates curl make
+          apt-get install -y --no-install-recommends ca-certificates curl make patch
           tag=$(.github/mainline-headers.sh /tmp/headers)
           apt-get install -y --no-install-recommends /tmp/headers/*.deb
           kver=$(basename /lib/modules/*)

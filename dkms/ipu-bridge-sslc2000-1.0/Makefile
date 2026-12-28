@@ -3,6 +3,8 @@
 # ipu-bridge.c is not part of the kernel headers, so the copy matching the
 # target kernel (tag vX.Y.Z, falling back to vX.Y) is fetched from kernel.org
 # stable or its GitHub mirror and the two-line SSLC2000 entry is added to it.
+# The one for Linux 7.0, Ubuntu 26.04's kernel, is in bundled/, so building for
+# that kernel needs no network.
 
 KVER ?= $(shell uname -r)
 KDIR ?= /lib/modules/$(KVER)/build
@@ -35,6 +37,9 @@ all: ipu-bridge.c
 ipu-bridge.c:
 	@set -e; src=; for tag in $(TAGS); do \
 		dir='$(CACHE)'/$$tag; \
+		if [ -s bundled/$$tag/$@ ]; then \
+			cp bundled/$$tag/$@ $@.tmp; src="$$tag (bundled)"; break; \
+		fi; \
 		if [ -s "$$dir/$@" ]; then \
 			cp "$$dir/$@" $@.tmp; src="$$tag (cached)"; break; \
 		fi; \

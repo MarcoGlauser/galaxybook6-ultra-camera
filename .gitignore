@@ -14,3 +14,4 @@ docs/
 # Generated when the DKMS packages are built in place.
 dkms/*/ipu-bridge.c
 dkms/*/hdr/
+dkms/ipu7-psys-1.0/psys/

@@ -1,22 +1,5 @@
 # Galaxy Book6 Ultra and Pro webcam driver for Linux
 
-> **This is the maintained fork** of
-> [MarcoGlauser/galaxybook6-ultra-camera](https://github.com/MarcoGlauser/galaxybook6-ultra-camera).
-> Upstream has had no commits since September 2026. On top of Marco's work,
-> this fork adds:
->
-> - a fix for a sensor-driver deadlock that could hang the camera until
->   reboot
-> - support for any kernel with the staging IPU7 driver (XanMod, newer
->   Ubuntu), not only Ubuntu's 7.0
-> - 1920×1080 NV12 output instead of 1280×720 YUY2
-> - a relay that restarts the camera by itself after a failure
-> - a fix for the camera dying after a kernel update on dracut systems
->   (Ubuntu 26.04, Fedora)
->
-> The same changes are offered upstream as pull requests #1–#4. Please report
-> problems [here](https://github.com/z4ziggy/galaxybook6-ultra-camera/issues).
-
 Makes the built-in front camera of the **Samsung Galaxy Book6 Ultra** and
 **Galaxy Book6 Pro** work on Linux. After installing, the camera shows up as
 an ordinary webcam called **Virtual Camera** in browsers and other video apps.
@@ -24,11 +7,11 @@ an ordinary webcam called **Virtual Camera** in browsers and other video apps.
 Tested on Ubuntu 26.04 LTS:
 
 - Galaxy Book6 Ultra (model PAMC, `PAMC-960UJH-PTLH-0`), kernel 7.0
-  (`7.0.0-34-generic`), tested upstream before this fork's changes
-- Galaxy Book6 Pro, XanMod kernels 7.2.15, 7.3.6 and 7.3.7, with this
-  fork's changes
+  (`7.0.0-34-generic`), tested before the changes for 1080p and other kernels
+- Galaxy Book6 Pro, XanMod kernels 7.2.15, 7.3.6 and 7.3.7, with
+  those changes
 
-Apps tested with this fork's 1080p NV12 output: Google Meet in Firefox (reading
+Apps tested with the 1080p NV12 output: Google Meet in Firefox (reading
 the camera directly, not through PipeWire) and GNOME Snapshot. **Chrome, Zoom,
 Teams and Firefox through PipeWire have not been tested with it.** If an app
 shows no picture, see [Settings](#settings) for the older YUY2 format, and
@@ -93,7 +76,7 @@ the same, and stops if Secure Boot is on and the key is not enrolled.
 ### 2. Install
 
 ```bash
-git clone https://github.com/z4ziggy/galaxybook6-ultra-camera
+git clone https://github.com/MarcoGlauser/galaxybook6-ultra-camera
 cd galaxybook6-ultra-camera
 sudo ./install.sh
 sudo reboot
@@ -366,10 +349,12 @@ only Ubuntu's.
   DKMS installs it to `/updates` so it overrides the in-tree module.
 - The hardware ISP needs Intel's PSYS module. Ubuntu's generic kernels ship
   it (`linux-modules-ipu7-generic`); on other kernels, such as XanMod,
-  `ipu7-psys` builds it from intel/ipu7-drivers against the staging IPU7
+  `ipu7-psys` builds it from intel/ipu7-drivers, at a pinned version with a
+  small patch, against the staging IPU7
   headers of that kernel, fetched the same way.
 
-Building for a new kernel therefore needs a network connection. The fetched
+For Linux 7.0, Ubuntu 26.04's kernel, `ipu-bridge.c` is included, so that kernel
+needs no download. Building for any other needs a network connection. The fetched
 files are kept in `/var/cache/galaxybook6-camera`, so rebuilding for the same
 kernel does not.
 
@@ -402,7 +387,7 @@ XanMod 7.2.15, 7.3.6 and 7.3.7 (Galaxy Book6 Pro).
 This repository was created by **Marco Glauser**
 ([MarcoGlauser/galaxybook6-ultra-camera](https://github.com/MarcoGlauser/galaxybook6-ultra-camera)),
 who brought up the hardware ISP path and the Windows graph and tuning
-conversion. This fork is maintained by
+conversion. 1080p, other kernels and the Galaxy Book6 Pro were added by
 [z4ziggy](https://github.com/z4ziggy).
 
 The sensor driver was written by **James Abbott**
@@ -412,11 +397,11 @@ Galaxy Book6 Pro. This repository is an Ultra-targeted fork.
 The two driver bugs were reported by **DC Ippolito** on Galaxy Book6 Ultra
 hardware, in issue 1 of that repository.
 
-`ipu-bridge.c` is from the Linux kernel, by Dan Scally, GPL-2.0. The PSYS
-driver in `dkms/ipu7-psys-1.0` is Intel's, from
-[intel/ipu7-drivers](https://github.com/intel/ipu7-drivers) (GPL-2.0). Intel's camera
-HAL, binaries and `icamerasrc` are fetched from Intel's repositories at build
-time under their own licences; the patches in `ipu7-hal/` apply to them.
+`ipu-bridge.c` is from the Linux kernel, by Dan Scally, GPL-2.0. Intel's PSYS
+driver ([intel/ipu7-drivers](https://github.com/intel/ipu7-drivers), GPL-2.0),
+camera HAL, binaries and `icamerasrc` are fetched from Intel's repositories at build
+time under their own licences; the patches in `ipu7-hal/` and
+`dkms/ipu7-psys-1.0/` apply to them.
 
 Licensed GPL-2.0, consistent with the `MODULE_LICENSE("GPL")` the driver
 declares. The upstream repository carries no `LICENSE` file; if James Abbott

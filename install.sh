@@ -180,7 +180,7 @@ kernel_packages() {  # kernel
 # left there, which may be for another kernel.
 copy_source() {  # package directory
     cp -r "$HERE/dkms/${1/\//-}" "$2"
-    rm -rf "$2/hdr" "$2/hdr.tmp" "$2/ipu-bridge.c"
+    rm -rf "$2/hdr" "$2/hdr.tmp" "$2/psys" "$2/ipu-bridge.c"
     find "$2" \( -name '*.o' -o -name '*.ko' -o -name '*.mod*' -o -name '.*.cmd' \) -delete
 }
 
