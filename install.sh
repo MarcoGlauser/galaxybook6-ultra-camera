@@ -88,6 +88,8 @@ install -Dm 755 "$HERE/relayd/ipu7-mains-hz" /opt/ipu7-camera/bin/ipu7-mains-hz
 install -Dm 644 "$HERE/ipu7-hal/70-ipu7-psys.rules" /etc/udev/rules.d/70-ipu7-psys.rules
 udevadm control --reload
 udevadm trigger --subsystem-match=intel-ipu7-psys
+install -Dm 644 "$HERE/dracut/90-ipu7-camera.conf" /etc/dracut.conf.d/90-ipu7-camera.conf
+update-initramfs -u -k all
 
 # --- WirePlumber and the relay ------------------------------------------------------
 
