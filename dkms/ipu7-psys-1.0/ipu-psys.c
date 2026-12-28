@@ -1493,6 +1493,15 @@ static void ipu7_psys_remove(struct auxiliary_device *auxdev)
 		debugfs_remove_recursive(psys->debugfsdir);
 #endif
 
+	/*
+	 * Runtime suspend closes the firmware device through the queues released
+	 * below. The interrupt handler's asynchronous put can still have one
+	 * queued or running, so finish it first and keep new ones out.
+	 */
+	pm_runtime_dont_use_autosuspend(dev);
+	pm_runtime_suspend(dev);
+	pm_runtime_disable(dev);
+
 	mutex_lock(&ipu7_psys_mutex);
 	ipu7_fw_psys_release(psys);
 	device_unregister(&psys->dev);
@@ -1503,6 +1512,9 @@ static void ipu7_psys_remove(struct auxiliary_device *auxdev)
 	mutex_destroy(&psys->mutex);
 
 	unregister_chrdev_region(ipu7_psys_dev_t, IPU_PSYS_NUM_DEVICES);
+
+	/* The bus driver enabled it, and a later probe relies on that. */
+	pm_runtime_enable(dev);
 
 	dev_info(dev, "removed\n");
 }
