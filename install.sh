@@ -309,6 +309,7 @@ chown -R root:root "$CAMERA_DIR.new"
 [[ ! -e $CAMERA_DIR ]] || mv "$CAMERA_DIR" "$CAMERA_DIR.old"
 mv "$CAMERA_DIR.new" "$CAMERA_DIR"
 rm -rf "$CAMERA_DIR.old"
+put "$CAMERA_DIR/bin/ipu7-mains-hz"
 
 step="installing the udev rules"
 put /etc/udev/rules.d/70-ipu7-psys.rules /etc/udev/rules.d/71-ipu7-isys.rules
@@ -350,11 +351,11 @@ if [[ ${#failed[@]} -gt 0 ]]; then
     echo "WARNING: the kernel modules could not be installed for these kernels, so the" >&2
     echo "camera may not work when you boot them: ${failed[*]}" >&2
 fi
-driver=$(readlink /sys/bus/pci/devices/0000:00:05.0/driver || true)
 if [[ ${#bad_images[@]} -gt 0 ]]; then
     echo "WARNING: these boot images still hold the camera modules, so the camera may not" >&2
     echo "work after booting them (README, \"Kernel updates\"): ${bad_images[*]}" >&2
 fi
+driver=$(readlink /sys/bus/pci/devices/0000:00:05.0/driver || true)
 if [[ ${driver##*/} == intel-ipu6 ]]; then
     echo "NOTE: the ipu6 driver holds the camera's IPU now. After the reboot the ipu7"
     echo "driver should have it (/etc/modprobe.d/galaxybook6-ipu7.conf)."

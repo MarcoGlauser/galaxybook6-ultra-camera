@@ -192,13 +192,21 @@ gain range, and is replaced by every install. Put changes in
 installer leaves it alone. (If the settings in `sc200pc.conf` were changed, the
 installer saves them as `sc200pc.conf.bak`.)
 
+If lamps cause stripes, the mains frequency is probably set wrong. It follows the
+time zone, which cannot be right for all of Japan, for example. Set it to 50 or
+60 yourself:
+
+```bash
+echo 'IPU7_MAINS_HZ=60' | sudo tee -a /etc/v4l2-relayd.d/sc200pc.local
+```
+
 A setting replaces the whole variable. To change `fps-range` or `gain-range`,
 copy the complete `VIDEOSRC` line, which must still end in `! videoconvert`.
 
 For an app that does not take NV12, offer YUY2 instead, at some CPU cost:
 
 ```bash
-echo 'FORMAT=YUY2' | sudo tee /etc/v4l2-relayd.d/sc200pc.local
+echo 'FORMAT=YUY2' | sudo tee -a /etc/v4l2-relayd.d/sc200pc.local
 ```
 
 Then close the apps using the camera and restart the relay:
@@ -265,6 +273,11 @@ SC200PC ─CSI─▶ IPU7 ISYS ─▶ Intel camera HAL (PSYS, 3A) ─▶ icamera
   fits a 30 fps frame, and then 40 ms. `icamerasrc` gets an `fps-range`
   property so AE may stretch the frame down to about 24 fps; gain is
   capped at 27 dB, of which the sensor supplies 15.5x (24 dB).
+- **Lamp flicker.** Lamps flicker at twice the mains frequency, and stripes only
+  stay away if the exposure is a whole number of flicker periods. Automatic
+  detection did not find the frequency here: on 50 Hz mains it chose exposures
+  of 24 ms. So the relay sets it with `ipu7-mains-hz`, from the country of the
+  system's time zone.
 
 `ipu7-hal/` holds these tools and patches, plus the test scripts used to
 develop them (`run.sh`, `control-test.sh`, `noise-measure.py` and others);

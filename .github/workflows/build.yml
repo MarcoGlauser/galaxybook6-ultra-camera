@@ -27,7 +27,8 @@ jobs:
           fi
           shopt -s nullglob  # tools/ may be missing
           scripts=(install.sh uninstall.sh files.sh get-windows-files.sh
-              ipu7-hal/*.sh tools/*.sh .github/*.sh relayd/*.sleep)
+              ipu7-hal/*.sh tools/*.sh .github/*.sh relayd/*.sleep
+              relayd/ipu7-mains-hz)
           for f in "${scripts[@]}"; do bash -n "$f"; done
           shellcheck -x -S warning "${scripts[@]}"
       - name: Python scripts

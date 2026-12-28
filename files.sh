@@ -20,6 +20,7 @@ declare -A FILES=(
     [/etc/wireplumber/wireplumber.conf.d/50-ipu7-hide-v4l2.conf]=wireplumber/50-ipu7-hide-v4l2.conf
     [/etc/wireplumber/wireplumber.conf.d/51-ipu7-isp.conf]=wireplumber/51-ipu7-isp.conf
     [$RELAY_CONF]=relayd/sc200pc.conf
+    [$CAMERA_DIR/bin/ipu7-mains-hz]=relayd/ipu7-mains-hz
     [/etc/systemd/system/v4l2-relayd@sc200pc.service.d/ipu7.conf]=relayd/v4l2-relayd@sc200pc.service.d/ipu7.conf
     [/usr/lib/systemd/system-sleep/galaxybook6-camera]=relayd/galaxybook6-camera.sleep
 )
