@@ -316,9 +316,10 @@ Further changes, also matched against the Windows driver:
 
 - **Group hold.** Every exposure, gain and frame-length update is wrapped in
   `0x3812 = 0x00 … 0x30`, as the Windows driver does. Each update writes all
-  three values, and launch mode `0x3802 = 0x03` makes them take effect
-  together at the next frame boundary. (The init table's mode, `0x01`, applies
-  them in the middle of a frame.)
+  three values, and they take effect together. The launch mode `0x3802` is a
+  number of extra frames to wait: on raw frames, a change shows up 2 + mode
+  frames later. Intel's auto exposure expects 2, so this driver uses `0x00`.
+  With a longer delay it never settles and the brightness pulses.
 - **Controls before stream-on.** Exposure and gain are programmed while the
   sensor is still in standby, so the first frames do not go out at the init
   table's own values.
@@ -333,9 +334,9 @@ the real line time, so by calculation Windows exposes for about a quarter of
 the time it asks for.) On the laptop, a request for 2712
 lines (40 ms) gives 23.9 fps; if the registers counted whole lines, the frame
 would have to be twice as long. The 144 lines the exposure must stay shorter
-than the frame, and the launch mode, were measured with
+than the frame were measured with
 [another driver](https://github.com/z4ziggy/galaxybook6-camera) for the same
-sensor and mode table; the Windows driver keeps launch mode `0x01`.
+sensor and mode table. The Windows driver keeps launch mode `0x01`.
 
 ## Kernel updates
 

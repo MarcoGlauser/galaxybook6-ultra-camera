@@ -69,15 +69,18 @@
  * Group hold, as the OEM Windows driver uses it: 0x00 opens the group, 0x30
  * launches the buffered writes together.
  *
- * The init table leaves the launch mode at 0x01, which applies the group at
- * once, in the middle of the frame being read out. 0x03 defers it to the frame
- * boundary.
+ * The launch mode is a number of frames to wait on top of the sensor's own
+ * delay. Measured on raw frames, a change written after the start of frame n
+ * shows up in frame n + 2 + mode, for exposure and gain alike, and never splits
+ * a frame. The HAL's auto exposure expects 2 (exposureLag and gainLag in
+ * sc200pc-uf.json), so use 0; with 3 it never settled and the picture pulsed.
+ * The init table has 1.
  */
 #define SC200PC_REG_GROUP_HOLD		0x3812
 #define SC200PC_GROUP_HOLD_START	0x00
 #define SC200PC_GROUP_HOLD_LAUNCH	0x30
 #define SC200PC_REG_GROUP_HOLD_MODE	0x3802
-#define SC200PC_GROUP_HOLD_MODE_SYNC	0x03
+#define SC200PC_GROUP_HOLD_MODE_NO_DELAY	0x00
 
 /*
  * Sensor returns (0x0b << 8) | 0x71 on reg reads of 0x3107/0x3108.
@@ -663,7 +666,7 @@ static int sc200pc_apply_controls(struct sc200pc *sensor)
  * them arrives here as V4L2_CID_EXPOSURE. The HAL still sends them as separate
  * ioctls, each launching its own group, usually within one frame. Every group
  * therefore carries the full set: if a later group replaces one that is still
- * waiting for the frame boundary, nothing is lost. The diagnostic digital gain
+ * waiting to take effect, nothing is lost. The diagnostic digital gain
  * control stays outside; the HAL leaves it at 1x.
  */
 static int sc200pc_s_ctrl(struct v4l2_ctrl *ctrl)
@@ -834,7 +837,7 @@ static int sc200pc_start_streaming(struct sc200pc *sensor)
 		return ret;
 
 	ret = sc200pc_write_reg(sensor, SC200PC_REG_GROUP_HOLD_MODE,
-				SC200PC_GROUP_HOLD_MODE_SYNC);
+				SC200PC_GROUP_HOLD_MODE_NO_DELAY);
 	if (ret)
 		return ret;
 
