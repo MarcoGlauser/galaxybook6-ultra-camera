@@ -84,6 +84,10 @@ jobs:
           open(f"{c}/SC200PC_KAFC917_PTL.aiqb", "rb").read()
           print("configuration ok")
           EOF
+          # The noise reduction settings must be filed under the graph's stream
+          # (60001 = 0xea61) in mode 0, or the picture is grainy.
+          python3 ipu7-hal/aiqb-lisp.py "$C/SC200PC_KAFC917_PTL.aiqb" | tee lisp.txt
+          grep -A2 'mode-word 0x0 ' lisp.txt | grep -q 'flags 0xea61'
 
       # Without the camera the HAL finds no sensor, so this only shows that
       # the plugin and the HAL load, with the fps-range patch applied.

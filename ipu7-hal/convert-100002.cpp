@@ -31,8 +31,11 @@ using Dst = LbffBayerMeta;
 // Sensor line as the in-tree ISYS delivers it: unpacked 16-bit, 64-byte aligned.
 static constexpr uint32_t kIsysStride = ((1928 * 2) + 63) / 64 * 64;
 static constexpr uint32_t kIsysHeight = 1088;
+// The ISP tuning block in the .aiqb to use. Samsung's file has modes 0, 1 and 2;
+// with any other mode AIC finds none ("Failed to update tuning") and runs every
+// kernel on defaults. The stream id has to match too, see aiqb-stream-ids.py.
 #ifndef TUNING_MODE
-#define TUNING_MODE 4
+#define TUNING_MODE 0
 #endif
 static constexpr uint8_t kTuningMode = TUNING_MODE;
 
@@ -168,7 +171,8 @@ static void fixAwbBuffer(GraphConfiguration100002& d) {
  *   Linux graph has them clear.
  * - The BBPS input/output records (25579, 20865) carry 0x2 in the third byte
  *   of word 34 on Linux.
- * - Node stream ids 60014 (DOL) become 60001, tuning mode 1 becomes 4.
+ * - Node stream ids 60014 (DOL) become 60001, and every size uses tuning mode 0
+ *   (Windows uses 1 and 2 for the smaller sizes).
  * - The ISYS -> LBFF link carries unpacked frames, and the BBPS 13 -> 5
  *   self link streams as in Intel's graphs.
  */

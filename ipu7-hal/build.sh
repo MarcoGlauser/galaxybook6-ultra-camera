@@ -94,14 +94,18 @@ gcc -O2 -Wall -DG_LOG_DOMAIN='"v4l2_relayd"' -DV4L2_RELAYD_VERSION='"0.2.0"' \
 C=$ROOT/etc/camera/ipu75xa
 
 # The SC200PC, with the Windows graph rebuilt as Linux graph 100002.
-# Tuning: the AE exposure plan stretched to use the whole frame before gain,
-# and the LAIQ records the Dec 2025 AIC cannot use from the Windows file
-# (0x108 is a newer version it ignores; with 0x104 and 0x10c the colour noise
-# roughly halves) taken from Intel's Linux OV08X40 tuning.
+# Tuning, from the Windows file:
+# - the AE exposure plan stretched to use the whole frame before gain;
+# - the colour matrices (LAIQ 0x108), white balance (0x104) and tone curves
+#   (0x10c) taken from Intel's Linux OV08X40 tuning, which gives a brighter
+#   picture with less colour noise than Samsung's own;
+# - the ISP tuning (noise reduction, sharpening) relabelled to the stream ids
+#   of the Linux graph. It also needs TUNING_MODE 0 in convert-100002.cpp.
 cp "$HERE/sc200pc-uf.json" "$C/sensors/"
 python3 "$HERE/aiqb-ae-plan.py" "$REPO/win/SC200PC_KAFC917_PTL.aiqb" "$W/sc200pc-plan.aiqb"
 python3 "$HERE/aiqb-laiq-swap.py" "$W/sc200pc-plan.aiqb" "$C/OV08X40_KAFE799_PTL.aiqb" \
-    "$C/SC200PC_KAFC917_PTL.aiqb" 0x108 0x104 0x10c
+    "$W/sc200pc-laiq.aiqb" 0x108 0x104 0x10c
+python3 "$HERE/aiqb-stream-ids.py" "$W/sc200pc-laiq.aiqb" "$C/SC200PC_KAFC917_PTL.aiqb"
 python3 "$HERE/patch-hashes.py" "$REPO/win/graph_settings_SC200PC_KAFC917_PTL.bin" "$W/sc200pc_patched.bin"
 H=$W/hal/modules/ipu_desc/ipu75xa
 python3 "$HERE/gen-kernel-meta.py" "$H/Ipu75xaStaticGraphAutogen.cpp" "$W/kernel_meta.h" \

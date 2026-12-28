@@ -51,8 +51,9 @@ please report it.
 
 - **Other laptops.** It is only tested on the Galaxy Book6 Ultra and Pro.
   Other laptops with the same camera may need changes.
-- **Match Windows in low light.** The picture is grainier than on Windows,
-  especially in a dim room.
+- **Match Windows exactly.** Colours and tone differ from Windows, which also
+  adjusts the tone with a neural network. The two pictures have not been
+  compared side by side.
 - **Windows Hello face login, background blur, or other Windows camera
   effects.**
 - **Use its own camera name.** The camera is listed as "Virtual Camera".
@@ -175,8 +176,9 @@ The full log is in `journalctl -b -u v4l2-relayd@sc200pc`. Messages to look for:
   IPU7 node (`sudo fuser -v /dev/video*` names it). Close that app; the next
   retry then succeeds. Installs from before 2026-12-07 let browsers list those
   nodes as "ipu7" cameras.
-- `Failed to update tuning 4`: appears on every start, also when the camera
-  works. Its cause is not known yet.
+- `Failed to update tuning 4`: the picture is grainy because the noise
+  reduction settings are not found. Installs from before 2026-12-28 have this;
+  update and run `sudo ./install.sh` again.
 
 The camera stops when the laptop goes to sleep, because the IPU7 driver refuses
 to suspend while it is streaming. After waking up, an app that was using the
@@ -251,10 +253,15 @@ SC200PC ─CSI─▶ IPU7 ISYS ─▶ Intel camera HAL (PSYS, 3A) ─▶ icamera
   rebuilds it as Linux graph 100002, and switches the input feeder to the
   unpacked 16-bit lines the in-tree ISYS delivers. That last mismatch made
   the PSYS firmware accept tasks and silently never complete them.
-- **Tuning.** The Windows `.aiqb` loads as is, except that one LAIQ record
-  (`0x108`) is a newer version than the Linux AIC understands; it and two
-  related records are taken from Intel's Linux OV08X40 tuning, which halves
-  the colour noise. The AE exposure plan is stretched to 31 ms, the most that
+- **Tuning.** The Windows `.aiqb` files its noise reduction and sharpening
+  settings under stream ids 60014 and 60015 and tuning modes 0 to 2. The Linux
+  graph asks for stream 60001, so the settings are relabelled and the graph
+  set to mode 0; unless both match, the image processor runs on defaults. In
+  a well-lit room this cut the grain in a single frame from 3.9 to 0.5 (of
+  255) and the change between frames from 6.4 to 2.7. The colour matrices,
+  white balance and tone curves (LAIQ `0x108`, `0x104`, `0x10c`) come from
+  Intel's Linux OV08X40 tuning, which gives a slightly brighter picture with
+  less colour noise than Samsung's own. The AE exposure plan is stretched to 31 ms, the most that
   fits a 30 fps frame, and then 40 ms. `icamerasrc` gets an `fps-range`
   property so AE may stretch the frame down to about 24 fps; gain is
   capped at 27 dB, of which the sensor supplies 15.5x (24 dB).
@@ -319,9 +326,11 @@ Further changes, also matched against the Windows driver:
   the driver lengthens it, down to 23.7 fps, where 40 ms fits. The Windows
   driver likewise rewrites the frame length with every exposure update.
 
-The exposure registers count half lines. `sc200pc.sys` doubles the line count
-before writing them in its two-exposure mode, but not in the normal mode, so
-this driver differs from it there on purpose. On the laptop, a request for 2712
+The exposure registers count half lines. `sc200pc.sys` multiplies the line
+count by four in its two-exposure mode, but writes it unchanged in the normal
+mode, so this driver differs from it there on purpose. (It also reports twice
+the real line time, so by calculation Windows exposes for about a quarter of
+the time it asks for.) On the laptop, a request for 2712
 lines (40 ms) gives 23.9 fps; if the registers counted whole lines, the frame
 would have to be twice as long. The 144 lines the exposure must stay shorter
 than the frame, and the launch mode, were measured with
