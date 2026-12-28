@@ -96,11 +96,6 @@
  * 832 Mbps/lane is the rate the OEM Windows driver reports: sc200pc.sys
  * v71.26100.0.11 holds it as a single hardcoded 832000000 constant. Two lanes
  * comes from its mode table, which agrees with the init table's 0x330e = 0x28.
- *
- * That figure is the only one consistent with the timing: a 1928 px line at
- * 10 bpp over 2 lanes within the init table's 14.75 us line time needs at
- * least 654 Mbps/lane, which rules out the 390 Mbps/lane the pixel clock
- * alone would imply.
  */
 #define SC200PC_LINK_FREQ_DEFAULT	416000000ULL
 
@@ -108,51 +103,50 @@
 #define SC200PC_WIDTH			1928
 #define SC200PC_HEIGHT			1088
 #define SC200PC_FPS			30
-#define SC200PC_HTS			0x047e	/* 1150 internal clocks/line */
-#define SC200PC_VTS_DEF			0x08d4	/* 2260 lines/frame */
-#define SC200PC_VTS_MIN			(SC200PC_HEIGHT + 8)
-#define SC200PC_VTS_MAX			0x7fff
+#define SC200PC_HTS			0x047e	/* 1150 internal clocks */
+#define SC200PC_VTS_DEF			0x08d4	/* 2260 HTS periods/frame */
 
 /*
- * The SC200PC uses internal column-parallel readout: multiple pixels are
- * sampled per internal clock cycle, so HTS (1150) < active width (1928).
- * V4L2's timing model requires line_length_pixels >= active_width, and
- * computes: llp = HBLANK + width, fll = VBLANK + height.
+ * Reading out one row takes two HTS periods (29.5 us), so VTS counts half rows:
+ * the init table's 2260 is a frame of 1130 rows, 1088 of them active. The
+ * exposure registers count quarter rows.
  *
- * We report pixel_rate at 2× the internal rate and treat line_length as
- * 2×HTS.  This keeps frame-duration arithmetic exact:
- *   llp = 2*1150 = 2300,  HBLANK = 2300 − 1928 = 372
- *   fll = 2260,           VBLANK = 2260 − 1088 = 1172
- *   pixel_rate = 2300 × 2260 × 30 = 155 940 000
- *   frame_dur  = 2300 × 2260 / 155940000 = 33.33 ms  (30 fps)  ✓
- *
- * Exposure and gain units are unaffected — they are in lines and codes,
- * not pixels.
+ * The HAL works out the row time as (HBLANK + width) / pixel_rate, and Intel's
+ * AE needs the real one to tell lamp flicker from the bands in the picture. So
+ * V4L2 gets whole rows, and the driver converts them when it writes VTS and the
+ * exposure:
+ *   llp = 4 * 1150 = 4600,  HBLANK = 4600 - 1928 = 2672
+ *   fll = 2260 / 2 = 1130,  VBLANK = 1130 - 1088 = 42
+ *   pixel_rate = 4600 * 1130 * 30 = 155 940 000
+ * The pixel rate is nominal, chosen to make the row and frame times exact.
  */
-#define SC200PC_INTERNAL_PARALLELISM	2
-#define SC200PC_LLP			(SC200PC_HTS * SC200PC_INTERNAL_PARALLELISM)
+#define SC200PC_VTS_PER_ROW		2
+#define SC200PC_EXPOSURE_PER_ROW	4
+#define SC200PC_LLP			(4 * SC200PC_HTS)
+#define SC200PC_FLL_DEF			(SC200PC_VTS_DEF / SC200PC_VTS_PER_ROW)
+#define SC200PC_FLL_MIN			SC200PC_FLL_DEF	/* 1096 rows give no frames */
+#define SC200PC_FLL_MAX			(0x7fff / SC200PC_VTS_PER_ROW)
 #define SC200PC_HBLANK_DEF		(SC200PC_LLP - SC200PC_WIDTH)
-#define SC200PC_VBLANK_DEF		(SC200PC_VTS_DEF - SC200PC_HEIGHT)
-#define SC200PC_PIXEL_RATE_DEFAULT	((u64)SC200PC_LLP * SC200PC_VTS_DEF * SC200PC_FPS)
+#define SC200PC_VBLANK_DEF		(SC200PC_FLL_DEF - SC200PC_HEIGHT)
+#define SC200PC_PIXEL_RATE_DEFAULT	((u64)SC200PC_LLP * SC200PC_FLL_DEF * SC200PC_FPS)
 
 /*
- * The exposure control is in lines, the registers count half lines. Beyond
- * about VTS - 141 lines the sensor stretches the frame by itself.
+ * Exposure in rows. Beyond about 70 rows less than the frame the sensor
+ * stretches the frame by itself.
  */
 #define SC200PC_EXPOSURE_MIN		1
-#define SC200PC_EXPOSURE_MAX_MARGIN	144
+#define SC200PC_EXPOSURE_MAX_MARGIN	72
 
 /*
  * Automatic frame extension. The exposure control advertises up to 40 ms, a
- * whole number of 100 Hz mains flicker periods, and the driver lengthens VTS
- * whenever a request no longer fits, so AE can trade frame rate for light
+ * whole number of 100 Hz mains flicker periods, and the driver lengthens the
+ * frame whenever a request no longer fits, so AE can trade frame rate for light
  * without driving VBLANK itself. With AE raising exposure before gain, dim
  * scenes drop to 23.7 fps with 28% more light per frame, and bright scenes
  * stay at 30 fps, which has room for 31.2 ms.
  */
-#define SC200PC_EXPOSURE_MAX		(SC200PC_VTS_DEF * SC200PC_FPS / 25)
-#define SC200PC_VTS_AUTO_MAX		(SC200PC_EXPOSURE_MAX + SC200PC_EXPOSURE_MAX_MARGIN)
-#define SC200PC_EXPOSURE_DEFAULT	(SC200PC_VTS_DEF - SC200PC_EXPOSURE_MAX_MARGIN)
+#define SC200PC_EXPOSURE_MAX		(SC200PC_FLL_DEF * SC200PC_FPS / 25)
+#define SC200PC_EXPOSURE_DEFAULT	(SC200PC_FLL_DEF - SC200PC_EXPOSURE_MAX_MARGIN)
 #define SC200PC_ANALOGUE_GAIN_MIN	0x10
 #define SC200PC_ANALOGUE_GAIN_MAX	0xf8	/* 15.5x = octave 8.0x x fine 1.94x */
 /*
@@ -211,7 +205,7 @@ struct sc200pc_reg {
  *   HTS = 0x047e = 1150
  *   VTS = 0x08d4 = 2260
  *   lane count via 0x330e:   upper nibble 2 = 2 lanes
- *   exposure (0x3e00-0x3e02): 0x0008b0 = 0x8b = 139 half lines
+ *   exposure (0x3e00-0x3e02): 0x0008b0 = 0x8b = 139 quarter rows
  */
 static const struct sc200pc_reg sc200pc_1928x1088_raw10_30fps[] = {
 	{ 0x0103, 0x01 },		/* software reset */
@@ -328,7 +322,7 @@ static const struct sc200pc_reg sc200pc_1928x1088_raw10_30fps[] = {
 	{ 0x3c0f, 0x02 },
 	{ 0x3e00, 0x00 },		/* exposure high                 */
 	{ 0x3e01, 0x08 },		/* exposure mid                  */
-	{ 0x3e02, 0xb0 },		/* exposure low = 139 half lines */
+	{ 0x3e02, 0xb0 },		/* exposure low = 139 quarter rows */
 	{ 0x3e03, 0x0b },
 	{ 0x3e04, 0x10 },
 	{ 0x3e05, 0x70 },
@@ -486,8 +480,10 @@ static int sc200pc_write_array(struct sc200pc *sensor,
 	return 0;
 }
 
-static int sc200pc_set_vts(struct sc200pc *sensor, u16 vts)
+/* Frame length in rows. */
+static int sc200pc_set_fll(struct sc200pc *sensor, u32 fll)
 {
+	u16 vts = fll * SC200PC_VTS_PER_ROW;
 	int ret;
 
 	ret = sc200pc_write_reg(sensor, SC200PC_REG_VTS_H, vts >> 8);
@@ -499,25 +495,25 @@ static int sc200pc_set_vts(struct sc200pc *sensor, u16 vts)
 
 static int sc200pc_write_exposure(struct sc200pc *sensor, u32 exposure)
 {
-	u32 half_lines = exposure << 1;
+	u32 quarter_rows = exposure * SC200PC_EXPOSURE_PER_ROW;
 	int ret;
 
 	/*
-	 * A 16-bit count of half lines, left-aligned by one nibble across
+	 * A 16-bit count of quarter rows, left-aligned by one nibble across
 	 * 0x3e00..0x3e02.
 	 */
 	ret = sc200pc_write_reg(sensor, SC200PC_REG_EXPOSURE_H,
-			       (half_lines >> 12) & 0x0f);
+			       (quarter_rows >> 12) & 0x0f);
 	if (ret)
 		return ret;
 
 	ret = sc200pc_write_reg(sensor, SC200PC_REG_EXPOSURE_M,
-			       (half_lines >> 4) & 0xff);
+			       (quarter_rows >> 4) & 0xff);
 	if (ret)
 		return ret;
 
 	return sc200pc_write_reg(sensor, SC200PC_REG_EXPOSURE_L,
-				 (half_lines & 0x0f) << 4);
+				 (quarter_rows & 0x0f) << 4);
 }
 
 /*
@@ -527,13 +523,13 @@ static int sc200pc_write_exposure(struct sc200pc *sensor, u32 exposure)
  */
 static int sc200pc_set_exposure(struct sc200pc *sensor, u32 exposure, u32 vblank)
 {
-	u32 vts;
+	u32 fll;
 	int ret;
 
-	vts = max_t(u32, vblank + SC200PC_HEIGHT,
+	fll = max_t(u32, vblank + SC200PC_HEIGHT,
 		    exposure + SC200PC_EXPOSURE_MAX_MARGIN);
 
-	ret = sc200pc_set_vts(sensor, vts);
+	ret = sc200pc_set_fll(sensor, fll);
 	if (ret)
 		return ret;
 
@@ -843,7 +839,7 @@ static int sc200pc_start_streaming(struct sc200pc *sensor)
 
 	/*
 	 * Program exposure and gain while still in sleep. The init table carries
-	 * its own exposure (139 half lines) and 1x gain; applying the cached controls
+	 * its own exposure (139 quarter rows) and 1x gain; applying the cached controls
 	 * only after stream-on let the first frames go out at those values while
 	 * AE believed its own were in effect.
 	 */
@@ -1161,12 +1157,12 @@ static int sc200pc_probe(struct i2c_client *client)
 
 	/*
 	 * VBLANK — writable so the HAL can adjust frame duration.
-	 * The HAL computes fll = VBLANK + height, then writes VTS.
+	 * The HAL computes fll = VBLANK + height, then writes VBLANK.
 	 */
 	sensor->vblank = v4l2_ctrl_new_std(&sensor->ctrls, &sc200pc_ctrl_ops,
 					   V4L2_CID_VBLANK,
-					   SC200PC_VTS_MIN - SC200PC_HEIGHT,
-					   SC200PC_VTS_MAX - SC200PC_HEIGHT,
+					   SC200PC_FLL_MIN - SC200PC_HEIGHT,
+					   SC200PC_FLL_MAX - SC200PC_HEIGHT,
 					   1, SC200PC_VBLANK_DEF);
 
 	/*
@@ -1174,7 +1170,7 @@ static int sc200pc_probe(struct i2c_client *client)
 	 * the hardware HTS is fixed by the init table (the sensor uses
 	 * internal column-parallel readout, so the real line length in
 	 * internal clocks cannot be changed without re-programming the
-	 * PLL). See the SC200PC_INTERNAL_PARALLELISM comment above.
+	 * PLL). See the readout timing comment above.
 	 */
 	sensor->hblank = v4l2_ctrl_new_std(&sensor->ctrls, &sc200pc_ctrl_ops,
 					   V4L2_CID_HBLANK,

@@ -293,9 +293,7 @@ v71.26100.0.11:
 **Link frequency: 195 MHz → 416 MHz.** IPU7 ISYS programs its D-PHY timing
 from `V4L2_CID_LINK_FREQ`. At the wrong rate the sensor probes, streaming
 starts, and no frame ever arrives, with nothing logged. 832 Mbps/lane appears
-as a single hardcoded constant in the Windows driver, and it is the only value
-consistent with the timing: a 1928 px line at 10 bpp over 2 lanes inside the
-init table's 14.75 µs line time needs at least 654 Mbps/lane.
+as a single hardcoded constant in the Windows driver.
 
 **Analogue gain encoding.** The register pair is a 16-bit composite, not a
 linear code: `0x3e08` is a thermometer-coded octave (`0x00/0x01/0x03/0x07` =
@@ -327,14 +325,19 @@ Further changes, also matched against the Windows driver:
   the driver lengthens it, down to 23.7 fps, where 40 ms fits. The Windows
   driver likewise rewrites the frame length with every exposure update.
 
-The exposure registers count half lines. `sc200pc.sys` multiplies the line
-count by four in its two-exposure mode, but writes it unchanged in the normal
-mode, so this driver differs from it there on purpose. (It also reports twice
-the real line time, so by calculation Windows exposes for about a quarter of
-the time it asks for.) On the laptop, a request for 2712
-lines (40 ms) gives 23.9 fps; if the registers counted whole lines, the frame
-would have to be twice as long. The 144 lines the exposure must stay shorter
-than the frame were measured with
+**Row time and exposure units.** Reading out one row takes 29.5 µs. The frame
+length register counts half rows and the exposure registers count quarter rows,
+so the init table's 2260 is a frame of 1130 rows. The driver reports whole rows
+and the real row time to Intel's software, and converts them when it writes the
+registers. (Marco Glauser found the row time from the spacing of lamp flicker
+bands. It shows without a lamp too: the sensor delivers no frames when the frame
+is shorter than its 1088 rows take at that rate.)
+
+`sc200pc.sys` multiplies the exposure by four in its two-exposure mode, but
+writes it unchanged in the normal mode, so by calculation Windows exposes for
+about a quarter of the time it asks for. This driver differs from it there on
+purpose. On the laptop, a request for 1356 rows (40 ms) gives 23.9 fps. The 72
+rows the exposure must stay shorter than the frame were measured with
 [another driver](https://github.com/z4ziggy/galaxybook6-camera) for the same
 sensor and mode table. The Windows driver keeps launch mode `0x01`.
 

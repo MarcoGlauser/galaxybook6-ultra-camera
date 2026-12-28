@@ -6,7 +6,7 @@ reaches 16.7 ms and 15.5x analogue gain together, then 25 ms / 25x and
 the analogue gain at its ceiling, which is where the grain comes from.
 
 This moves the second and third breakpoints to 31 ms and 40 ms, so the AE
-settles near a full 30 fps frame instead of 1/60 s. The sensor needs 144 lines
+settles near a full 30 fps frame instead of 1/60 s. The sensor needs 72 rows
 (2.1 ms) of each frame outside the exposure, so 31.2 ms is the longest exposure
 that keeps 30 fps, and 40 ms, the longest the sensor driver accepts, is a whole
 number of 100 Hz flicker periods at 23.7 fps.
