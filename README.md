@@ -2,8 +2,8 @@
 
 Makes the built-in front camera of the **Samsung Galaxy Book6 Ultra** work on
 Linux. After installing, the camera shows up as an ordinary webcam called
-**Virtual Camera** in Google Meet, Zoom, Teams in the browser, and other video
-apps.
+**Virtual Camera** in Google Meet, Zoom and other video apps. Teams has not been
+tested.
 
 Tested on Ubuntu 26.04 LTS with kernels 7.0 and 7.3, on the Galaxy Book6 Ultra.
 It also works on the Galaxy Book6 Pro. Changes are listed in the
@@ -67,9 +67,9 @@ sudo reboot
 ```
 
 The installer adds the packages it needs, builds the sensor driver and the
-`ipu_bridge` override through DKMS, builds Intel's camera HAL and
-`icamerasrc` (as your user, under `ipu7-hal/work/`, a few minutes; it
-downloads Intel's sources from GitHub), installs the result to
+`ipu_bridge` override through DKMS, builds Intel's camera HAL, `icamerasrc`
+and a patched `v4l2-relayd` (as your user, under `ipu7-hal/work/`, a few
+minutes; it downloads the sources from GitHub and GitLab), installs the result to
 `/opt/ipu7-camera`, and sets up the relay. After the reboot, pick
 **Virtual Camera** in the browser or in Zoom.
 
@@ -152,7 +152,7 @@ The picture flows like this:
 ```
 SC200PC ─CSI─▶ IPU7 ISYS ─▶ Intel camera HAL (PSYS, 3A) ─▶ icamerasrc
                          ─▶ v4l2-relayd ─▶ v4l2loopback "Virtual Camera"
-                         ─▶ browsers via PipeWire, Zoom directly
+                         ─▶ apps, directly or via PipeWire
 ```
 
 - **Intel camera HAL** `intel/ipu7-camera-hal` at `e5172cc` (the PTL release
@@ -160,7 +160,8 @@ SC200PC ─CSI─▶ IPU7 ISYS ─▶ Intel camera HAL (PSYS, 3A) ─▶ icamera
   built by `ipu7-hal/build.sh`. Their versions are pinned: the converted
   graph settings depend on that release's data layout.
 - **v4l2-relayd** runs the HAL only while an application is streaming from
-  the loopback device, and closes the camera when the last one stops. The
+  the loopback device, and closes the camera when the last one stops. It is
+  built with a patch that retries a failed camera. The
   WirePlumber rule `51-ipu7-isp.conf` keeps browsers from also seeing the
   raw sensor as a second camera.
 - **Graph settings.** The Windows file uses Intel's static-graph format with
@@ -170,7 +171,8 @@ SC200PC ─CSI─▶ IPU7 ISYS ─▶ Intel camera HAL (PSYS, 3A) ─▶ icamera
   unpacked 16-bit lines the in-tree ISYS delivers. That last mismatch made
   the PSYS firmware accept tasks and silently never complete them.
 - **Tuning.** The noise reduction and sharpening settings in the Windows
-  `.aiqb` are relabelled with the stream ids the Linux graph asks for. Three
+  `.aiqb` are relabelled with the stream ids the Linux graph asks for, and the
+  graph is set to their tuning mode (0). Three
   LAIQ records (`0x108`, `0x104`, `0x10c`) are taken from Intel's Linux OV08X40
   tuning, which gives less colour noise. The AE exposure plan is stretched so AE
   uses the whole frame before raising gain. `icamerasrc` gets an `fps-range`
@@ -178,9 +180,8 @@ SC200PC ─CSI─▶ IPU7 ISYS ─▶ Intel camera HAL (PSYS, 3A) ─▶ icamera
 - **Anti-banding.** The HAL's automatic flicker detection does not lock
   under 60 Hz light (at 30 fps the bands stand still between frames), and
   while it searches the picture pumps and shows stripes. The relay instead
-  sets `antibanding-mode` from the time zone's country (`relayd/ipu7-mains-hz`:
-  60 Hz for the Americas, Korea, Taiwan, the Philippines and Saudi Arabia,
-  50 Hz elsewhere); set `IPU7_MAINS_HZ` to override (see
+  sets `antibanding-mode` from the time zone's country
+  (`relayd/ipu7-mains-hz`); set `IPU7_MAINS_HZ` to override (see
   [Settings](#settings)), e.g. in western Japan.
 
 `ipu7-hal/` holds these tools and patches, plus the test scripts used to
