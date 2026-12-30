@@ -1,4 +1,4 @@
-# Galaxy Book6 Ultra webcam driver for Linux
+# Galaxy Book6 Ultra and Pro webcam driver for Linux
 
 Makes the built-in front camera of the **Samsung Galaxy Book6 Ultra** work on
 Linux. After installing, the camera shows up as an ordinary webcam called
