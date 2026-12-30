@@ -1,0 +1,128 @@
+diff --git a/src/v4l2-relayd.c b/src/v4l2-relayd.c
+index 6e7d6de..48baef2 100644
+--- a/src/v4l2-relayd.c
++++ b/src/v4l2-relayd.c
+@@ -59,6 +59,18 @@ static GstElement *input_pipeline = NULL;
+ static GstElement *output_pipeline = NULL;
+ static GstElement *splash_pipeline = NULL;
+ 
++/* When the input fails while a client is streaming, it is restarted after a
++ * delay that doubles up to the maximum, and starts over once the input has run
++ * for longer than that. The output, and so the client, stays connected. */
++#define INPUT_RETRY_DELAY_MIN 1   /* seconds */
++#define INPUT_RETRY_DELAY_MAX 30  /* seconds */
++
++static gboolean input_wanted = FALSE;
++static guint input_retry_id = 0;
++static guint input_retry_delay = INPUT_RETRY_DELAY_MIN;
++static gint64 input_start_time = 0;
++
++static void        input_pipeline_failed     (const gchar *reason);
+ static gboolean    backend_pipeline_bus_call (GstBus      *bus,
+                                               GstMessage  *msg,
+                                               gpointer     data);
+@@ -150,9 +162,11 @@ backend_pipeline_bus_call (GstBus     *bus,
+       g_free (debug);
+ 
+       GST_ERROR ("%s", error->message);
++      if (pipeline == input_pipeline)
++        input_pipeline_failed (error->message);
++      else
++        gst_element_set_state (pipeline, GST_STATE_NULL);
+       g_error_free (error);
+-
+-      gst_element_set_state (pipeline, GST_STATE_NULL);
+       break;
+     }
+     default:
+@@ -273,16 +287,89 @@ splash_pipeline_get ()
+   return splash_pipeline;
+ }
+ 
++static void
++input_pipeline_start ()
++{
++  GstElement *pipeline = input_pipeline_get ();
++  GstBus *bus;
++  GstMessage *msg;
++
++  input_start_time = g_get_monotonic_time ();
++  if (pipeline == NULL) {
++    input_pipeline_failed ("Could not create the pipeline.");
++    return;
++  }
++
++  if (gst_element_set_state (pipeline, GST_STATE_PLAYING) !=
++      GST_STATE_CHANGE_FAILURE)
++    return;
++
++  /* An element that fails to start does not always post an error message. */
++  bus = gst_element_get_bus (pipeline);
++  msg = gst_bus_pop_filtered (bus, GST_MESSAGE_ERROR);
++  if (msg != NULL) {
++    backend_pipeline_bus_call (bus, msg, pipeline);
++    gst_message_unref (msg);
++  } else
++    input_pipeline_failed ("Could not start.");
++  gst_object_unref (bus);
++}
++
++static gboolean
++input_pipeline_retry (gpointer user_data G_GNUC_UNUSED)
++{
++  input_retry_id = 0;
++  input_pipeline_start ();
++
++  return G_SOURCE_REMOVE;
++}
++
++static void
++input_pipeline_retry_cancel ()
++{
++  if (input_retry_id > 0) {
++    g_source_remove (input_retry_id);
++    input_retry_id = 0;
++  }
++}
++
++static void
++input_pipeline_failed (const gchar *reason)
++{
++  if (input_pipeline != NULL)
++    gst_element_set_state (input_pipeline, GST_STATE_NULL);
++
++  if (!input_wanted || input_retry_id > 0)
++    return;
++
++  if (g_get_monotonic_time () - input_start_time >
++      INPUT_RETRY_DELAY_MAX * G_TIME_SPAN_SECOND)
++    input_retry_delay = INPUT_RETRY_DELAY_MIN;
++
++  g_printerr ("Input failed: %s Retrying in %u s.\n",
++              reason, input_retry_delay);
++  input_retry_id = g_timeout_add_seconds (input_retry_delay,
++                                          input_pipeline_retry, NULL);
++  input_retry_delay = MIN (input_retry_delay * 2, INPUT_RETRY_DELAY_MAX);
++}
++
+ static void
+ input_pipeline_enable ()
+ {
++  input_wanted = TRUE;
++  input_pipeline_retry_cancel ();
++  input_retry_delay = INPUT_RETRY_DELAY_MIN;
++
+   gst_element_set_state (splash_pipeline_get (), GST_STATE_NULL);
+-  gst_element_set_state (input_pipeline_get (), GST_STATE_PLAYING);
++  input_pipeline_start ();
+ }
+ 
+ static void
+ input_pipeline_disable ()
+ {
++  input_wanted = FALSE;
++  input_pipeline_retry_cancel ();
++
+   if (input_pipeline != NULL)
+     gst_element_set_state (input_pipeline, GST_STATE_NULL);
+   if (input_pipeline != NULL)

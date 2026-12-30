@@ -4,8 +4,10 @@ The LISP section holds one DFLT block and per-mode LMOD blocks, each with
 record 201 entries whose flags field is the stream id the tuning applies to.
 The Windows file keys them to 60014 (video) and 60015 (still), the ids of the
 Windows DOL graph. The Linux HAL built without DOL_FEATURE, and the converted
-graph 100002, use 60001 (video) and 60000 (still), so AIC found no ISP tuning
-at all and ran every kernel on defaults: no effective TNR, flat, noisy output.
+graph 100002, use 60001 (video) and 60000 (still). Without this AIC finds no
+ISP tuning at all and runs every kernel on defaults: no effective TNR, flat,
+noisy output. The graph must also ask for a tuning mode the file has
+(TUNING_MODE in convert-100002.cpp).
 
 This relabels the records and recomputes each touched block's checksum (32-bit
 word sum from the block's AIQB header to its end, zero-padded to a multiple of
@@ -57,6 +59,9 @@ def main():
         if touched:
             d[b + 36:b + 40] = b'\0' * 4
             struct.pack_into('<I', d, b + 36, word_sum(d[b + 16:end]))
+
+    if not changed:
+        sys.exit('no ISP tuning records to relabel')
 
     d[0x14:0x18] = b'\0' * 4
     struct.pack_into('<I', d, 0x14, word_sum(d))

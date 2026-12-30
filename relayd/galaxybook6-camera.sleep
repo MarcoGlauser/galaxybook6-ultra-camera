@@ -1,0 +1,23 @@
+#!/bin/sh
+# systemd-sleep hook: the IPU7 driver refuses to suspend while the camera is
+# streaming, so a laptop closed during a call would stay awake. Stop the relay
+# before sleep, and start it again afterwards if it was running.
+unit=v4l2-relayd@sc200pc.service
+stopped=/run/galaxybook6-camera.stopped
+
+case $1 in
+pre)
+    if systemctl is-active --quiet "$unit"; then
+        : > "$stopped"
+        # Do not hold up the suspend for a relay that hangs.
+        timeout 15 systemctl stop "$unit"
+    fi
+    ;;
+post)
+    if [ -e "$stopped" ]; then
+        rm -f "$stopped"
+        systemctl start --no-block "$unit"
+    fi
+    ;;
+esac
+exit 0

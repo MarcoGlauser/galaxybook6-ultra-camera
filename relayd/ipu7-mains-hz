@@ -1,21 +1,24 @@
 #!/bin/sh
 # Print the mains frequency, 50 or 60, for icamerasrc's antibanding-mode.
 #
-# The Intel AE's own flicker detection is not usable on the SC200PC: under
-# 60 Hz light at 30 fps the bands do not move between frames, so it rarely
-# locks, and while it searches (or after it gives up) the picture pumps and
-# shows bands. Like Windows, Android and webcam firmware (a Logitech C920
-# ships with power_line_frequency = 60 Hz), take the frequency from where
-# the machine is instead: the system time zone's country.
+# Lamps flicker at twice the mains frequency, and only an exposure of a whole
+# number of flicker periods shows no bands. The automatic mode of Intel's auto
+# exposure does not find the frequency reliably with this sensor, so take it
+# from the country of the system's time zone, as webcam firmware does.
 #
-# IPU7_MAINS_HZ=50 or 60 (in /etc/v4l2-relayd.d/sc200pc.conf) overrides it.
+# IPU7_MAINS_HZ=50 or 60 (in /etc/v4l2-relayd.d/sc200pc.local) overrides it.
+#
+# From MarcoGlauser/galaxybook6-ultra-camera.
 
-case "${IPU7_MAINS_HZ:-}" in
+case ${IPU7_MAINS_HZ:-} in
 50|60) echo "$IPU7_MAINS_HZ"; exit 0 ;;
+'') ;;
+*) echo "ipu7-mains-hz: IPU7_MAINS_HZ must be 50 or 60, ignoring '$IPU7_MAINS_HZ'" >&2 ;;
 esac
 
-zi=/usr/share/zoneinfo
-tz=$(readlink -f /etc/localtime 2>/dev/null | sed -n "s#^$zi/\(posix/\|right/\)\{0,1\}##p")
+zi=${ZONEINFO:-/usr/share/zoneinfo}
+tz=$(readlink -f "${LOCALTIME:-/etc/localtime}" 2>/dev/null |
+    sed -n "s#^$zi/\(posix/\|right/\)\{0,1\}##p")
 [ -n "$tz" ] || tz=$(cat /etc/timezone 2>/dev/null)
 
 country() {
@@ -27,13 +30,13 @@ if [ -z "$cc" ] && [ -r "$zi/tzdata.zi" ]; then
     cc=$(country "$(awk -v tz="$tz" '$1 == "L" && $3 == tz { print $2; exit }' "$zi/tzdata.zi")")
 fi
 
-# Countries on 60 Hz mains. Japan is split (Tokyo 50 Hz, Osaka 60 Hz) and
-# falls under the 50 Hz default; set IPU7_MAINS_HZ=60 in western Japan.
-case "$cc" in
-AG|AI|AS|AW|BM|BR|BS|BZ|CA|CO|CR|CU|DO|EC|FM|GT|GU|GY|HN|HT|KN|KR|KY|LR|\
-MH|MP|MS|MX|NI|PA|PE|PH|PR|PW|SA|SR|SV|TC|TT|TW|UM|US|VE|VG|VI)
+# Countries on 60 Hz mains. Japan is split (Tokyo 50 Hz, Osaka 60 Hz) and falls
+# under the 50 Hz default; set IPU7_MAINS_HZ=60 in western Japan.
+case $cc in
+AG|AI|AS|AW|BM|BR|BS|BZ|CA|CO|CR|CU|DO|EC|FM|GT|GU|GY|HN|HT|KN|KP|KR|KY|\
+MH|MP|MS|MX|NI|PA|PE|PF|PH|PR|PW|SA|SR|SV|TC|TT|TW|UM|US|VE|VG|VI)
     echo 60 ;;
-"")
+'')
     echo "ipu7-mains-hz: no country for time zone '$tz', assuming 50 Hz;" \
         "set IPU7_MAINS_HZ" >&2
     echo 50 ;;

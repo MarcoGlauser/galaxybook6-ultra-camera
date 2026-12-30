@@ -18,15 +18,19 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Shell scripts
         run: |
           if ! command -v shellcheck > /dev/null; then
               sudo apt-get update -qq
               sudo apt-get install -y -qq shellcheck
           fi
-          bash -n install.sh get-windows-files.sh ipu7-hal/*.sh
-          shellcheck -S warning install.sh get-windows-files.sh ipu7-hal/*.sh
+          shopt -s nullglob  # tools/ may be missing
+          scripts=(install.sh uninstall.sh files.sh get-windows-files.sh
+              ipu7-hal/*.sh tools/*.sh .github/*.sh relayd/*.sleep
+              relayd/ipu7-mains-hz)
+          for f in "${scripts[@]}"; do bash -n "$f"; done
+          shellcheck -x -S warning "${scripts[@]}"
       - name: Python scripts
         run: python3 -m py_compile ipu7-hal/*.py
 
@@ -36,7 +40,7 @@ jobs:
     env:
       DEBIAN_FRONTEND: noninteractive
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Install packages
         run: |
@@ -48,14 +52,11 @@ jobs:
         run: |
           kver=$(ls /lib/modules | head -1)
           echo "Kernel $kver"
-          bridge=dkms/ipu-bridge-sslc2000-${kver%%-*}
-          if [ ! -d "$bridge" ]; then
-              echo "::error::No $bridge for Ubuntu's current kernel $kver"
-              exit 1
-          fi
-          for d in dkms/sc200pc-0.9.0 "$bridge"; do
-              make -C "/lib/modules/$kver/build" M="$PWD/$d" W=1 modules
-          done
+          make -C "/lib/modules/$kver/build" M="$PWD/dkms/sc200pc-0.9.0" W=1 modules
+          # These fetch what is not bundled for $kver: ipu-bridge.c, the
+          # staging IPU7 headers and Intel's PSYS sources.
+          make -C dkms/ipu-bridge-sslc2000-1.0 KVER="$kver"
+          make -C dkms/ipu7-psys-1.0 KVER="$kver"
 
       - name: Get the Windows driver files
         run: ./get-windows-files.sh
@@ -85,6 +86,10 @@ jobs:
           open(f"{c}/SC200PC_KAFC917_PTL.aiqb", "rb").read()
           print("configuration ok")
           EOF
+          # The noise reduction settings must be filed under the graph's stream
+          # (60001 = 0xea61) in mode 0, or the picture is grainy.
+          python3 ipu7-hal/aiqb-lisp.py "$C/SC200PC_KAFC917_PTL.aiqb" | tee lisp.txt
+          grep -A2 'mode-word 0x0 ' lisp.txt | grep -q 'flags 0xea61'
 
       # Without the camera the HAL finds no sensor, so this only shows that
       # the plugin and the HAL load, with the fps-range patch applied.
@@ -94,3 +99,61 @@ jobs:
           GST_PLUGIN_PATH=/opt/ipu7-camera/lib/gstreamer-1.0 LD_LIBRARY_PATH=/opt/ipu7-camera/lib \
               gst-inspect-1.0 icamerasrc > inspect.txt
           grep -q 'fps-range' inspect.txt
+
+      - name: Check that the patched relay starts
+        run: |
+          relay=/opt/ipu7-camera/bin/v4l2-relayd
+          if [ -e "$relay" ]; then "$relay" --version; fi
+
+  # Early warning for kernel changes that break the modules, from the newest
+  # mainline kernel or release candidate. It never fails the workflow; a problem
+  # shows as a warning on the run.
+  mainline:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    # Mainline kernels are built with a newer compiler than 26.04 has.
+    container: ubuntu:devel
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install the newest mainline headers and their compiler
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl make patch
+          tag=$(.github/mainline-headers.sh /tmp/headers)
+          apt-get install -y --no-install-recommends /tmp/headers/*.deb
+          kver=$(basename /lib/modules/*)
+          gcc=$(sed -nE 's/^CONFIG_CC_VERSION_TEXT=.*(gcc-[0-9]+) .*/\1/p' "/lib/modules/$kver/build/.config")
+          apt-get install -y --no-install-recommends "$gcc"
+          echo "Kernel $kver ($tag), $gcc"
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          echo "KVER=$kver" >> "$GITHUB_ENV"
+          echo "CC=$gcc" >> "$GITHUB_ENV"
+
+      - name: Build sc200pc
+        if: ${{ !cancelled() && env.KVER }}
+        run: make -C "/lib/modules/$KVER/build" M="$PWD/dkms/sc200pc-0.9.0" CC="$CC" modules
+
+      - name: Build ipu-bridge
+        if: ${{ !cancelled() && env.KVER }}
+        run: make -C dkms/ipu-bridge-sslc2000-1.0 KVER="$KVER" CC="$CC"
+
+      - name: Build PSYS
+        if: ${{ !cancelled() && env.KVER }}
+        run: make -C dkms/ipu7-psys-1.0 KVER="$KVER" CC="$CC"
+
+      # A build does not notice another driver taking the device.
+      - name: Check the parameters in modprobe.d
+        if: ${{ !cancelled() && env.KVER }}
+        run: |
+          # This mirror has the point releases too; torvalds/linux does not.
+          src=https://raw.githubusercontent.com/gregkh/linux/$TAG/drivers
+          curl -fsSL --retry 3 "$src/media/pci/intel/ipu6/ipu6.c" | grep 'module_param(force_no_probe_ipu7,'
+          curl -fsSL --retry 3 "$src/staging/media/ipu7/ipu7.c" | grep 'module_param(force_probe,'
+
+      - name: Report
+        if: failure()
+        run: echo "::warning title=Mainline kernel::The modules need changes for $TAG (or the job itself broke), see the mainline job"

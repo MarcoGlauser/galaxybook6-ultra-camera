@@ -1,3 +1,25 @@
+diff --git a/src/core/CameraDevice.cpp b/src/core/CameraDevice.cpp
+index 0c97709..e7bad91 100644
+--- a/src/core/CameraDevice.cpp
++++ b/src/core/CameraDevice.cpp
+@@ -822,10 +822,16 @@ int CameraDevice::dqbuf(int streamId, camera_buffer_t** ubuffer) {
+     PERF_CAMERA_ATRACE();
+     LOG2("<id%d>@%s, stream id:%d", mCameraId, __func__, streamId);
+ 
++    // Each timeout is 5s. Report a stalled stream to the user, who can restart it,
++    // instead of waiting forever.
++    const int kMaxFrameTimeouts = 2;
++    int timeouts = 0;
+     int ret;
+     do {
+         ret = mRequestThread->waitFrame(streamId, ubuffer);
+-    } while (ret == TIMED_OUT);
++    } while ((ret == TIMED_OUT) && (++timeouts < kMaxFrameTimeouts));
++    CheckAndLogError(ret == TIMED_OUT, ret, "<id%d>@%s, stream %d stalled, giving up", mCameraId,
++                     __func__, streamId);
+ 
+     if (ret == NO_INIT) {
+         return ret;
 diff --git a/src/core/IpuPacAdaptor.cpp b/src/core/IpuPacAdaptor.cpp
 index a8aad3f..be252e8 100644
 --- a/src/core/IpuPacAdaptor.cpp
@@ -13,6 +35,34 @@ index a8aad3f..be252e8 100644
  
      bool useLinearGamma = false;
      applyMediaFormat(aiqResults, &inputParams->media_format, &useLinearGamma, settingSequence);
+diff --git a/src/core/SensorHwCtrl.cpp b/src/core/SensorHwCtrl.cpp
+index 65d26b7..f7ca0b5 100644
+--- a/src/core/SensorHwCtrl.cpp
++++ b/src/core/SensorHwCtrl.cpp
+@@ -54,8 +54,9 @@ SensorHwCtrl::SensorHwCtrl(int cameraId, V4L2Subdevice* pixelArraySubdev,
+      * Try to call V4L2_CID_LINE_LENGTH_PIXELS, if failed, it means llp can't
+      * be read directly from sensor. Then calculate it with HBlank.
+      * fll will be in the same case.
++     * Only the CRL module has the control; don't log an error for other drivers.
+      */
+-    if (mPixelArraySubdev != nullptr) {
++    if ((mPixelArraySubdev != nullptr) && PlatformData::isUsingCrlModule(mCameraId)) {
+         int llp = 0;
+         const int status = mPixelArraySubdev->GetControl(V4L2_CID_LINE_LENGTH_PIXELS, &llp);
+         if (status == OK) {
+@@ -547,7 +548,11 @@ int SensorHwCtrl::setAWB(float r_per_g, float b_per_g) {
+ // CRL_MODULE_S
+ int SensorHwCtrl::setFrameRate(float fps) {
+     HAL_TRACE_CALL(CAMERA_DEBUG_LOG_LEVEL2);
+-    CheckAndLogError(mSensorOutputSubdev == nullptr, NO_INIT, "sensor output sub device is not set");
++    if (mSensorOutputSubdev == nullptr) {
++        // Not an error: only CRL sensors have it, the others get their rate through VBLANK.
++        LOG2("@%s, no sensor output sub device, skip", __func__);
++        return OK;
++    }
+ 
+     struct v4l2_queryctrl query;
+     CLEAR(query);
 diff --git a/src/core/processingUnit/PipeManager.cpp b/src/core/processingUnit/PipeManager.cpp
 index 5307f1f..534f343 100644
 --- a/src/core/processingUnit/PipeManager.cpp
@@ -104,6 +154,33 @@ index 60fdb54..43c3533 100644
      // pair of streamid and pipeLine for YUV reprocessing
      std::map<int32_t, std::shared_ptr<PipeLine>> mYuvPipeLine;
      std::vector<PortMapping> mYuvInputMaps;
+diff --git a/src/iutils/CameraLog.cpp b/src/iutils/CameraLog.cpp
+index 81aba08..6858a35 100644
+--- a/src/iutils/CameraLog.cpp
++++ b/src/iutils/CameraLog.cpp
+@@ -157,6 +157,10 @@ static void initLogSinks() {
+ #else
+ #endif
+     globalLogSink = new StdconLogSink();
++    // stdout is block-buffered when it is a pipe (the journal), which delays messages by
++    // hours. The sink flushes its own; this covers the closed libraries' printf. It only
++    // works if nothing was printed before.
++    (void)setvbuf(stdout, nullptr, _IOLBF, 0);
+     LOG2("Enable Stdcon LOG");
+ }
+ 
+diff --git a/src/iutils/LogSink.cpp b/src/iutils/LogSink.cpp
+index cc63959..3a7dfaf 100644
+--- a/src/iutils/LogSink.cpp
++++ b/src/iutils/LogSink.cpp
+@@ -70,6 +70,7 @@ void StdconLogSink::sendOffLog(LogItem logItem) {
+     LogOutputSink::setLogTime(timeInfo);
+     fprintf(stdout, "[%s] CamHAL[%s] %s: %s\n", timeInfo,
+             icamera::cameraDebugLogToString(logItem.level), logItem.logTags, logItem.logEntry);
++    (void)fflush(stdout);
+ }
+ 
+ void LogOutputSink::setLogTime(char* timeBuf) {
 diff --git a/src/platformdata/gc/GraphConfig.cpp b/src/platformdata/gc/GraphConfig.cpp
 index 423fb63..d39ae89 100644
 --- a/src/platformdata/gc/GraphConfig.cpp

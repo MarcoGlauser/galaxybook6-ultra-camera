@@ -2,8 +2,10 @@
 
 LAIQ (AIQ algorithm tuning) holds one DFLT block of records
 {u32 size, u16 version, u16 algorithm} + data, one record per algorithm. The
-SC200PC file (Windows tuning tools) carries newer versions of several records
-than the Dec 2025 Linux AIC knows. This swaps the records for the given
+records used here are 3A and colour tuning, not noise reduction: 0x108 holds the
+colour matrices, 0x104 the white balance and 0x10c the tone curves. The Linux
+library also reads the SC200PC file's own versions of them; swapping is a choice
+of picture, not a compatibility fix. This swaps the records for the given
 algorithm ids with the donor's (keeping the base's order, appending donor
 records the base lacks) and fixes the DFLT, AIQB, LAIQ and CPFF sizes, the
 LAIQ checksum (word sum from its AIQB header, zero-padded) and the file

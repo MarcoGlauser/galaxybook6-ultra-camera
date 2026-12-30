@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build Intel's IPU7 camera HAL and icamerasrc for the SC200PC, using the
-# Windows driver's graph settings and tuning. Everything is built in work/
-# (git-ignored).
+# Windows driver's graph settings and tuning, and a v4l2-relayd that restarts
+# a failed camera. Everything is built in work/ (git-ignored).
 #
 #   VARIANT=dev (default)  installs into work/prefix, for run.sh and
 #                          control-test.sh
@@ -29,14 +29,16 @@ rm -rf "$ROOT" ${DESTDIR:+"$DESTDIR"}
 HAL_REV=e5172cc          # PTL release for iot on 2025-12-10
 BINS_REV=ed16ac7         # matching ipu7-camera-bins
 ICAMERASRC_REV=4fb31db   # last icamerasrc before that
+RELAYD_REV=d6ec36a       # v4l2-relayd 0.2.0, as packaged by Ubuntu 26.04
 
 fetch() {  # repo dir rev [branch]
-    [[ -d $W/$2 ]] || git clone -q ${4:+-b $4} "https://github.com/intel/$1.git" "$W/$2"
+    [[ -d $W/$2 ]] || git clone -q ${4:+-b $4} "https://$1.git" "$W/$2"
     git -C "$W/$2" checkout -q "$3"
 }
-fetch ipu7-camera-hal hal "$HAL_REV"
-fetch ipu7-camera-bins bins "$BINS_REV"
-fetch icamerasrc icamerasrc "$ICAMERASRC_REV" icamerasrc_slim_api
+fetch github.com/intel/ipu7-camera-hal hal "$HAL_REV"
+fetch github.com/intel/ipu7-camera-bins bins "$BINS_REV"
+fetch github.com/intel/icamerasrc icamerasrc "$ICAMERASRC_REV" icamerasrc_slim_api
+fetch gitlab.com/vicamo/v4l2-relayd v4l2-relayd "$RELAYD_REV"
 
 # Build-time pkg-config files point at the staged copy; the installed ones
 # keep the final prefix.
@@ -78,17 +80,32 @@ mkdir -p "$BUILD/icamerasrc"
     "$W/icamerasrc/configure" --prefix="$PREFIX" > /dev/null &&
     make -j"$(nproc)" > /dev/null && make install DESTDIR="$DESTDIR" > /dev/null)
 
+# v4l2-relayd (v4l2-relayd-d6ec36a.patch). The packaged one stops the input when
+# it fails and leaves the client without frames until it reconnects; this one
+# retries for as long as the client is there. It is a single source file.
+git -C "$W/v4l2-relayd" checkout -q -- .
+git -C "$W/v4l2-relayd" apply "$HERE/v4l2-relayd-d6ec36a.patch"
+mkdir -p "$ROOT/bin"
+read -ra relayd_flags < <(pkg-config --cflags --libs \
+    glib-2.0 gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0)
+gcc -O2 -Wall -DG_LOG_DOMAIN='"v4l2_relayd"' -DV4L2_RELAYD_VERSION='"0.2.0"' \
+    -o "$ROOT/bin/v4l2-relayd" "$W/v4l2-relayd/src/v4l2-relayd.c" "${relayd_flags[@]}"
+
 C=$ROOT/etc/camera/ipu75xa
 
 # The SC200PC, with the Windows graph rebuilt as Linux graph 100002.
-# Tuning: the AE exposure plan stretched to use the whole frame before gain,
-# and the LAIQ records the Dec 2025 AIC cannot use from the Windows file
-# (0x108 is a newer version it ignores; with 0x104 and 0x10c the colour noise
-# roughly halves) taken from Intel's Linux OV08X40 tuning.
+# Tuning, from the Windows file:
+# - the AE exposure plan stretched to use the whole frame before gain;
+# - the colour matrices (LAIQ 0x108), white balance (0x104) and tone curves
+#   (0x10c) taken from Intel's Linux OV08X40 tuning, which gives a brighter
+#   picture with less colour noise than Samsung's own;
+# - the ISP tuning (noise reduction, sharpening) relabelled to the stream ids
+#   of the Linux graph. It also needs TUNING_MODE 0 in convert-100002.cpp.
 cp "$HERE/sc200pc-uf.json" "$C/sensors/"
 python3 "$HERE/aiqb-ae-plan.py" "$REPO/win/SC200PC_KAFC917_PTL.aiqb" "$W/sc200pc-plan.aiqb"
 python3 "$HERE/aiqb-laiq-swap.py" "$W/sc200pc-plan.aiqb" "$C/OV08X40_KAFE799_PTL.aiqb" \
-    "$C/SC200PC_KAFC917_PTL.aiqb" 0x108 0x104 0x10c
+    "$W/sc200pc-laiq.aiqb" 0x108 0x104 0x10c
+python3 "$HERE/aiqb-stream-ids.py" "$W/sc200pc-laiq.aiqb" "$C/SC200PC_KAFC917_PTL.aiqb"
 python3 "$HERE/patch-hashes.py" "$REPO/win/graph_settings_SC200PC_KAFC917_PTL.bin" "$W/sc200pc_patched.bin"
 H=$W/hal/modules/ipu_desc/ipu75xa
 python3 "$HERE/gen-kernel-meta.py" "$H/Ipu75xaStaticGraphAutogen.cpp" "$W/kernel_meta.h" \
