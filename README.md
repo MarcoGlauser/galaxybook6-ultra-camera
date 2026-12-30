@@ -7,15 +7,17 @@ an ordinary webcam called **Virtual Camera** in browsers and other video apps.
 Tested on Ubuntu 26.04 LTS:
 
 - Galaxy Book6 Ultra (model PAMC, `PAMC-960UJH-PTLH-0`), kernel 7.0
-  (`7.0.0-34-generic`), tested before the changes for 1080p and other kernels
-- Galaxy Book6 Pro, XanMod kernels 7.2.15, 7.3.6 and 7.3.7, with
-  those changes
+  (`7.0.0-56-generic`)
+- Galaxy Book6 Pro, XanMod kernels 7.2.15, 7.3.6 and 7.3.7
 
-Apps tested with the 1080p NV12 output: Google Meet in Firefox (reading
-the camera directly, not through PipeWire) and GNOME Snapshot. **Chrome, Zoom,
-Teams and Firefox through PipeWire have not been tested with it.** If an app
-shows no picture, see [Settings](#settings) for the older YUY2 format, and
-please report it.
+Apps tested with the 1080p NV12 output: Zoom, Google Meet in Chrome and
+Firefox (directly and through PipeWire), and GNOME Snapshot. Teams has not been
+tested. Known problem: Firefox through PipeWire can show no picture after
+another app has changed the virtual camera's frame rate. If another app shows
+no picture, see [Settings](#settings) for the older YUY2 format, and please
+report it.
+
+Changes over time are in the [changelog](CHANGELOG.md).
 
 ## What it does
 

@@ -46,7 +46,7 @@ jobs:
         run: |
           apt-get update
           grep -v -e '^#' -e '^$' packages.txt |
-              xargs apt-get install -y --no-install-recommends ca-certificates curl linux-headers-generic
+              xargs apt-get install -y --no-install-recommends ca-certificates linux-headers-generic
 
       - name: Build the kernel modules
         run: |
