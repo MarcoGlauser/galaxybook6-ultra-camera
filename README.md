@@ -111,6 +111,10 @@ sudo ./uninstall.sh
 sudo reboot
 ```
 
+This removes the kernel modules, `/opt/ipu7-camera` and the configuration
+files, and brings back the kernel's own `ipu-bridge`. It keeps the Ubuntu
+packages and your own relay settings; add `--purge` to remove the settings too.
+
 ## Use
 
 Pick **Virtual Camera** as the camera in the app's video settings. In the
