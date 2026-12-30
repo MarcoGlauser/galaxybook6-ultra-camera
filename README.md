@@ -6,8 +6,8 @@ Linux. After installing, the camera shows up as an ordinary webcam called
 apps.
 
 Tested on Ubuntu 26.04 LTS with kernel 7.0 (`7.0.0-56-generic`), on the
-Galaxy Book6 Ultra (model PAMC, `PAMC-960UJH-PTLH-0`). It also works on the
-Galaxy Book6 Pro. Changes are listed in the [changelog](CHANGELOG.md).
+Galaxy Book6 Ultra. It also works on the Galaxy Book6 Pro. Changes are listed
+in the [changelog](CHANGELOG.md).
 
 ## What it does
 
