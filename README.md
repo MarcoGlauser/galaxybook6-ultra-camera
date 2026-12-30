@@ -1,15 +1,13 @@
-# Galaxy Book6 Ultra and Pro webcam driver for Linux
+# Galaxy Book6 Ultra webcam driver for Linux
 
-Makes the built-in front camera of the **Samsung Galaxy Book6 Ultra** and
-**Galaxy Book6 Pro** work on Linux. After installing, the camera shows up as
-an ordinary webcam called **Virtual Camera** in browsers and other video apps.
+Makes the built-in front camera of the **Samsung Galaxy Book6 Ultra** work on
+Linux. After installing, the camera shows up as an ordinary webcam called
+**Virtual Camera** in Google Meet, Zoom, Teams in the browser, and other video
+apps.
 
-Tested on Ubuntu 26.04 LTS, on the Galaxy Book6 Ultra (model PAMC,
-`PAMC-960UJH-PTLH-0`) with Ubuntu's kernel 7.0, and on the Galaxy Book6 Pro
-with XanMod kernels 7.2 and 7.3. Zoom, Google Meet in Chrome and Firefox, and
-GNOME Snapshot work; Teams has not been tested.
-
-See the [changelog](CHANGELOG.md) for what is new.
+Tested on Ubuntu 26.04 LTS with kernel 7.0 (`7.0.0-56-generic`), on the
+Galaxy Book6 Ultra (model PAMC, `PAMC-960UJH-PTLH-0`). It also works on the
+Galaxy Book6 Pro. Changes are listed in the [changelog](CHANGELOG.md).
 
 ## What it does
 
@@ -19,16 +17,15 @@ See the [changelog](CHANGELOG.md) for what is new.
   IPU7), using Intel's camera software and the picture tuning from Samsung's
   Windows driver. This gives automatic exposure, white balance and noise
   reduction, and uses little CPU.
-- Delivers 1920×1080 video at 30 fps, slowing to about 24 fps in dim light to
-  get a brighter picture.
+- Delivers 1920×1080 video at 30 fps, slowing to 24 fps in dim light to get a
+  brighter picture.
 - Keeps the camera off until an app uses it, and turns it off again when the
   last app stops.
 
 ## What is missing
 
-- **Other laptops.** It is only tested on the Galaxy Book6 Ultra and Pro.
-  Other laptops with the same camera may need changes.
-- **Match Windows exactly.** Colours and tone differ from Windows.
+- **Other laptops.** It is only tested on the Galaxy Book6 Ultra and Pro. Other
+  laptops with the same camera may need changes.
 - **Windows Hello face login, background blur, or other Windows camera
   effects.**
 - **Use its own camera name.** The camera is listed as "Virtual Camera".
@@ -37,8 +34,7 @@ See the [changelog](CHANGELOG.md) for what is new.
 
 ## Requirements
 
-- Ubuntu 26.04 on a Galaxy Book6 Ultra or Pro (for kernels other than
-  Ubuntu's, see [Kernel updates](#kernel-updates))
+- Ubuntu 26.04 on a Galaxy Book6 Ultra or Pro
 - Secure Boot with a Machine Owner Key enrolled (step 1 below), or Secure Boot
   turned off
 - An internet connection: the installer downloads Intel's camera software
@@ -66,19 +62,19 @@ password. Skipping that screen discards the request. Confirm with
 ### 2. Install
 
 ```bash
-git clone https://github.com/MarcoGlauser/galaxybook6-ultra-camera
-cd galaxybook6-ultra-camera
 sudo ./install.sh
 sudo reboot
 ```
 
-The installer adds the packages it needs, builds the kernel modules through
-DKMS and Intel's camera software as your user under `ipu7-hal/work/` (a few
-minutes), installs the result to `/opt/ipu7-camera`, and sets up the relay.
-After the reboot, pick **Virtual Camera** in the app.
+The installer adds the packages it needs, builds the sensor driver and the
+`ipu_bridge` override through DKMS, builds Intel's camera HAL and
+`icamerasrc` (as your user, under `ipu7-hal/work/`, a few minutes; it
+downloads Intel's sources from GitHub), installs the result to
+`/opt/ipu7-camera`, and sets up the relay. After the reboot, pick
+**Virtual Camera** in the browser or in Zoom.
 
-To update, run `git pull` and the installer again: it replaces the earlier installation, and only once
-everything has been built.
+Running it again over an earlier installation of this repository replaces
+that installation.
 
 ### The Windows driver files
 
@@ -115,9 +111,6 @@ sudo ./uninstall.sh
 sudo reboot
 ```
 
-This keeps the Ubuntu packages and your own relay settings; add `--purge` to
-remove the settings too.
-
 ## Use
 
 Pick **Virtual Camera** as the camera in the app's video settings. In the
@@ -129,34 +122,11 @@ If the camera is missing, check the service that feeds it:
 systemctl status v4l2-relayd@sc200pc
 ```
 
-The full log is in `journalctl -b -u v4l2-relayd@sc200pc`.
-
-- **`Input failed: ... Retrying in N s.`** The camera could not start or
-  stopped delivering frames. The relay keeps trying while an app uses it.
-- **`Device or resource busy`** Another app holds the camera directly;
-  `sudo fuser -v /dev/video*` names it. Close that app.
-- **No picture in Firefox, but in other apps.** Firefox through PipeWire can
-  fail after another app has changed the virtual camera's frame rate.
-- **No picture after sleep.** Turn the camera off and on again in the app.
-
 ### Settings
 
-Put your own settings in `/etc/v4l2-relayd.d/sc200pc.local`. They override the
-defaults in `sc200pc.conf` next to it, which every install replaces.
-Comments need their own line.
-
-```bash
-# If lamps cause stripes: 50 or 60 (default: from the time zone)
-IPU7_MAINS_HZ=60
-# For apps that do not take NV12, at some CPU cost
-FORMAT=YUY2
-```
-
-Then close the apps using the camera and restart the relay:
-
-```bash
-sudo systemctl restart v4l2-relayd@sc200pc
-```
+Put your own settings in `/etc/v4l2-relayd.d/sc200pc.local`, for example
+`IPU7_MAINS_HZ=60` if lamps cause stripes, or `FORMAT=YUY2` for an app that
+shows no picture. Then run `sudo systemctl restart v4l2-relayd@sc200pc`.
 
 ## How it works
 
@@ -178,7 +148,7 @@ The picture flows like this:
 ```
 SC200PC ─CSI─▶ IPU7 ISYS ─▶ Intel camera HAL (PSYS, 3A) ─▶ icamerasrc
                          ─▶ v4l2-relayd ─▶ v4l2loopback "Virtual Camera"
-                         ─▶ apps, directly or via PipeWire
+                         ─▶ browsers via PipeWire, Zoom directly
 ```
 
 - **Intel camera HAL** `intel/ipu7-camera-hal` at `e5172cc` (the PTL release
@@ -186,31 +156,28 @@ SC200PC ─CSI─▶ IPU7 ISYS ─▶ Intel camera HAL (PSYS, 3A) ─▶ icamera
   built by `ipu7-hal/build.sh`. Their versions are pinned: the converted
   graph settings depend on that release's data layout.
 - **v4l2-relayd** runs the HAL only while an application is streaming from
-  the loopback device, and closes the camera when the last one stops. It is
-  Ubuntu's version with a patch that retries a failed camera.
-- **Raw capture nodes.** The IPU7 adds about 32 raw `/dev/video*` nodes, and an
-  app that opens one takes the sensor from the relay. The udev rule
-  `71-ipu7-isys.rules` and the WirePlumber rules hide them, so only root and
-  the `video` group can open them.
+  the loopback device, and closes the camera when the last one stops. The
+  WirePlumber rule `51-ipu7-isp.conf` keeps browsers from also seeing the
+  raw sensor as a second camera.
 - **Graph settings.** The Windows file uses Intel's static-graph format with
   a Windows-only structure version, a two-exposure (DOL) graph, and a packed
   ISYS input layout. `ipu7-hal/` stamps it with the Linux release's hashes,
   rebuilds it as Linux graph 100002, and switches the input feeder to the
   unpacked 16-bit lines the in-tree ISYS delivers. That last mismatch made
   the PSYS firmware accept tasks and silently never complete them.
-- **Tuning.** The Windows `.aiqb` files its noise reduction and sharpening
-  settings under stream ids and tuning modes the Linux graph does not ask for,
-  so they are relabelled; otherwise the image processor runs on defaults and
-  the picture is grainy. The colour matrices, white balance and tone curves
-  (LAIQ `0x108`, `0x104`, `0x10c`) come from Intel's Linux OV08X40 tuning,
-  which gives less colour noise. The AE exposure plan is stretched so AE uses
-  the whole frame before raising gain, and `icamerasrc` gets an `fps-range`
-  property so AE may stretch the frame down to about 24 fps. Gain is capped at
-  27 dB, of which the sensor supplies 24 dB (15.5x).
-- **Anti-banding.** Stripes under lamps only stay away if the exposure is a
-  whole number of flicker periods, and the HAL's automatic detection does not
-  find the mains frequency reliably. The relay sets it from the time zone's
-  country instead (`relayd/ipu7-mains-hz`).
+- **Tuning.** The noise reduction and sharpening settings in the Windows
+  `.aiqb` are relabelled with the stream ids the Linux graph asks for. Three
+  LAIQ records (`0x108`, `0x104`, `0x10c`) are taken from Intel's Linux OV08X40
+  tuning, which gives less colour noise. The AE exposure plan is stretched so AE
+  uses the whole frame before raising gain. `icamerasrc` gets an `fps-range`
+  property so AE may stretch the frame down to 24 fps; gain is capped at 27 dB.
+- **Anti-banding.** The HAL's automatic flicker detection does not lock
+  under 60 Hz light (at 30 fps the bands stand still between frames), and
+  while it searches the picture pumps and shows stripes. The relay instead
+  sets `antibanding-mode` from the time zone's country (`relayd/ipu7-mains-hz`:
+  60 Hz for the Americas, Korea, Taiwan, the Philippines and Saudi Arabia,
+  50 Hz elsewhere); set `IPU7_MAINS_HZ` to override (see
+  [Settings](#settings)), e.g. in western Japan.
 
 `ipu7-hal/` holds these tools and patches, plus the test scripts used to
 develop them (`run.sh`, `control-test.sh`, `noise-measure.py` and others).
@@ -222,7 +189,6 @@ every push and weekly: the kernel modules against Ubuntu's current kernel,
 the Intel camera stack from Samsung's download, and then checks that the
 HAL's own reader accepts every configuration of the converted graph and that
 `icamerasrc` loads with the sensor configuration. It cannot test the camera.
-The weekly run also builds the modules against the newest mainline kernel.
 
 ## Sensor driver notes
 
@@ -237,11 +203,15 @@ from `V4L2_CID_LINK_FREQ`. At the wrong rate the sensor probes, streaming
 starts, and no frame ever arrives, with nothing logged. 832 Mbps/lane appears
 as a single hardcoded constant in the Windows driver.
 
-**Readout timing and exposure units.** The frame length register counts half
-readout rows and the exposure registers count quarter rows: the init table's
-2260 is a frame of 1130 rows of 29.5 µs. The driver reports whole rows to V4L2
-and converts when it writes the registers. Without that, exposures are shorter
-than the HAL asked for, so the picture is noisier and shows stripes under lamps.
+**Readout timing and exposure units.** HTS and VTS count half readout rows,
+and the exposure register counts quarter rows: a frame at the init table's
+VTS of 2260 is 1130 rows of 29.5 µs. The driver reports real rows to V4L2
+(line length 4600 at the same pixel rate) and converts when it writes the
+registers. With half-row lines the exposure the HAL asked for was twice what
+the sensor did, so AE ran on twice the gain it needed and anti-banding put
+exposures on the wrong grid: under LED or fluorescent light the picture
+showed stripes. Measured under 120 Hz room light: flicker bands repeat every
+282 rows, and only exposures of whole 8.33 ms periods cancel them.
 
 **Analogue gain encoding.** The register pair is a 16-bit composite, not a
 linear code: `0x3e08` is a thermometer-coded octave (`0x00/0x01/0x03/0x07` =
@@ -260,38 +230,27 @@ step.
 
 Further changes, also matched against the Windows driver:
 
-- **Group hold.** Every update writes exposure, gain and frame length inside
-  `0x3812 = 0x00 … 0x30`, so they take effect together. The launch mode
-  `0x3802` is a number of extra frames to wait. This driver uses `0x00`, where
-  Windows uses `0x01`: Intel's auto exposure expects a change after 2 frames,
-  and with a longer delay the brightness pulses.
+- **Group hold.** Every exposure, gain and frame-length update is wrapped in
+  `0x3812 = 0x00 … 0x30`, as the Windows driver does, so the values change
+  on the same frame.
 - **Controls before stream-on.** Exposure and gain are programmed while the
   sensor is still in standby, so the first frames do not go out at the init
   table's own values.
 - **Automatic frame extension.** When an exposure no longer fits the frame,
-  the driver lengthens it, down to 23.7 fps, where 40 ms fits. The Windows
-  driver likewise rewrites the frame length with every exposure update.
+  the driver lengthens it, down to 24 fps. The Windows driver likewise
+  rewrites the frame length with every exposure update.
 
 ## Kernel updates
 
-DKMS rebuilds the modules for every new kernel. Any kernel with the staging
-`intel_ipu7` driver (Linux 6.17 or newer) should work, but needs a network
-connection to build for anything other than Linux 7.0:
+DKMS rebuilds the modules for new kernels. `ipu-bridge-sslc2000` is the
+kernel's `ipu-bridge.c` with a two-line `SSLC2000` entry added, installed to
+`/updates` so it overrides the in-tree module. The Linux 7.0 file is bundled;
+for other kernels it is downloaded.
 
-- `ipu-bridge-sslc2000` is the kernel's own `ipu-bridge.c` with a two-line
-  `SSLC2000` entry added, installed to `/updates` so it overrides the in-tree
-  module. The Linux 7.0 file is included; for others it is downloaded.
-- `ipu7-psys` is Intel's PSYS module, for kernels other than Ubuntu's, which
-  ship it as `linux-modules-ipu7-generic`.
+After switching to a different kernel series, run `install.sh` again from the
+new kernel: Intel's PSYS module may be missing there.
 
-From Linux 7.4 on, `intel_ipu6` takes over the device but has no PSYS, so the
-installer gives it back to `intel_ipu7` (`modprobe.d/galaxybook6-ipu7.conf`).
-This is untested, and will stop working once the staging driver is removed.
-
-The installer also keeps the camera modules out of the dracut initramfs. There,
-the IPU7 would probe before its firmware is reachable (`ipu7ptl_fw.bin failed
-with error -2`), and the camera would be gone after a kernel update. If that
-happens, bring it back without a reboot:
+If the camera is gone because an initramfs contains its modules, rebind it:
 
 ```bash
 echo 0000:00:05.0 | sudo tee /sys/bus/pci/drivers/intel-ipu7/bind
@@ -307,15 +266,13 @@ Galaxy Book6 Pro. This repository is an Ultra-targeted fork.
 The two driver bugs were reported by **DC Ippolito** on Galaxy Book6 Ultra
 hardware, in issue 1 of that repository.
 
-**Ziggy** ([z4ziggy](https://github.com/z4ziggy)) added 1080p, the working noise
-reduction, Galaxy Book6 Pro and other kernel support, and much of the
-reliability work.
+1080p, the working noise reduction and Galaxy Book6 Pro support were added by
+[z4ziggy](https://github.com/z4ziggy).
 
-`ipu-bridge.c` is from the Linux kernel, by Dan Scally, GPL-2.0. Intel's
-[PSYS driver](https://github.com/intel/ipu7-drivers) (GPL-2.0), camera HAL,
-binaries and `icamerasrc` are fetched from Intel's repositories at build time
-under their own licences; the patches in `ipu7-hal/` and `dkms/ipu7-psys-1.0/`
-apply to them.
+`ipu-bridge.c` is from the Linux kernel, by Dan Scally, GPL-2.0. Intel's PSYS
+driver (GPL-2.0), camera HAL, binaries and `icamerasrc` are fetched from
+Intel's repositories at build time under their own licences; the patches in
+`ipu7-hal/` and `dkms/ipu7-psys-1.0/` apply to them.
 
 Licensed GPL-2.0, consistent with the `MODULE_LICENSE("GPL")` the driver
 declares. The upstream repository carries no `LICENSE` file; if James Abbott
