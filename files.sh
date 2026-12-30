@@ -27,6 +27,7 @@ declare -A FILES=(
 
 # Files earlier versions of the installer put in place.
 OLD_FILES=(
+    /etc/dracut.conf.d/90-ipu7-camera.conf
     /etc/wireplumber/wireplumber.conf.d/51-libcamera-relay.conf
     /etc/systemd/system/v4l2-relayd@sc200pc.service.d/override.conf
     /etc/modprobe.d/zz-v4l2loopback-sc200pc.conf

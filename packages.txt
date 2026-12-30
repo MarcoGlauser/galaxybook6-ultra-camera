@@ -1,8 +1,9 @@
 # Ubuntu packages install.sh installs, besides the running kernel's headers.
 # CI installs the same list.
 
-# Sensor driver and ipu_bridge (DKMS)
+# Sensor driver and ipu_bridge (DKMS, which downloads kernel sources with curl)
 build-essential
+curl
 dkms
 
 # Intel camera HAL (expat, jsoncpp, libdrm) and icamerasrc (GStreamer,
